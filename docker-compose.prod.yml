@@ -17,7 +17,7 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes:
       - procesos-data:/data
-    # Solo accesible desde el propio VPS: el nginx del servidor publica el dominio con HTTPS.
+    # Solo accesible desde el propio VPS: el nginx del servidor publica el dominio con HTTPS (deploy/setup-nginx.sh).
     ports:
       - "127.0.0.1:3010:3001"
     labels:
