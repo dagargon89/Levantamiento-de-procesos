@@ -104,3 +104,5 @@ En el panel **Diagrama en vivo**, el botón **Importar** carga pasos desde:
   - `([Inicio])` y `([Fin])` son los terminales.
 
 Antes de aplicar se muestra una vista previa con advertencias, y puedes elegir entre reemplazar los pasos, agregarlos al final o crear un proceso nuevo. Los pasos importados siempre reciben identificadores nuevos. Los enlaces a otros procesos no se importan: se vuelven a crear desde el bloque Pasos.
+
+<!-- Prueba de despliegue automático: 2026-11-27 -->
