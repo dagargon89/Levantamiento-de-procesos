@@ -5,7 +5,8 @@ import path from 'node:path';
 let dbInstance: DatabaseSync | null = null;
 
 export function createDatabase(dbPath?: string): DatabaseSync {
-  const target = dbPath ?? path.resolve(process.cwd(), 'data', 'procesos.db');
+  // DB_PATH permite guardar la base fuera del código (p. ej. en un volumen de Docker).
+  const target = dbPath ?? process.env.DB_PATH ?? path.resolve(process.cwd(), 'data', 'procesos.db');
   if (target !== ':memory:') {
     fs.mkdirSync(path.dirname(target), { recursive: true });
   }

@@ -1,0 +1,39 @@
+# Producción (VPS de Hostinger). Se despliega una sola vez con el conector de Hostinger o desde
+# hPanel > VPS > Docker Manager; después se actualiza solo (ver README, sección Despliegue).
+#
+# Variables (se definen en el servidor, NUNCA en este archivo):
+#   APP_PASSWORD       contraseña de acceso. Sin ella la app responde 503.
+#   APP_USER           usuario de acceso (por defecto: admin).
+#   ANTHROPIC_API_KEY  opcional; habilita la generación de pasos con IA.
+name: levantamiento-procesos
+
+services:
+  app:
+    image: ghcr.io/dagargon89/levantamiento-de-procesos:latest
+    restart: unless-stopped
+    environment:
+      APP_USER: ${APP_USER:-admin}
+      APP_PASSWORD: ${APP_PASSWORD:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - procesos-data:/data
+    # Solo accesible desde el propio VPS: el nginx del servidor publica el dominio con HTTPS.
+    ports:
+      - "127.0.0.1:3010:3001"
+    labels:
+      - com.centurylinklabs.watchtower.enable=true
+
+  # Revisa cada minuto si hay una imagen nueva de la app (la publica GitHub Actions al hacer push a main)
+  # y reinicia solo ese contenedor. Ignora los demás contenedores del servidor.
+  watchtower:
+    image: nickfedor/watchtower:latest
+    restart: unless-stopped
+    environment:
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_POLL_INTERVAL: "60"
+      WATCHTOWER_CLEANUP: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+volumes:
+  procesos-data:

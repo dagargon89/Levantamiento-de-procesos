@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import type { DatabaseSync } from 'node:sqlite';
+import { authMiddleware, type AuthConfig } from './auth.js';
 import {
   createAreaInline,
   createCatalogoItemInline,
@@ -43,10 +44,14 @@ import type {
 export interface AppOptions {
   /** Anthropic client for AI features; `null` disables them. Defaults to one built from the environment. */
   aiClient?: AiClient | null;
+  /** Protege toda la app con HTTP Basic. `null`/omitido deja la app abierta (desarrollo y pruebas). */
+  auth?: AuthConfig | null;
 }
 
 export function createApp(db: DatabaseSync, options: AppOptions = {}) {
   const app = new Hono();
+  // Debe registrarse primero para cubrir también los archivos estáticos que index.ts monta después.
+  if (options.auth) app.use('*', authMiddleware(options.auth));
   let aiClient: AiClient | null | undefined = options.aiClient;
   const getAiClient = () => {
     if (aiClient === undefined) aiClient = createAiClient();
@@ -63,7 +68,7 @@ export function createApp(db: DatabaseSync, options: AppOptions = {}) {
     const estado: EstadoIA = {
       disponible,
       modelo: AI_MODEL,
-      motivo: disponible ? undefined : 'Falta configurar ANTHROPIC_API_KEY en el archivo .env del proyecto.',
+      motivo: disponible ? undefined : 'Falta configurar ANTHROPIC_API_KEY (archivo .env o variable de entorno del servidor).',
     };
     return c.json(estado);
   });

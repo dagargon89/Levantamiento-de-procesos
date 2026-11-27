@@ -154,7 +154,7 @@ export async function generarPasos(
 ): Promise<GenerarPasosResponse> {
   if (!client) {
     throw new AiServiceError(
-      'La generación con IA no está configurada: agrega ANTHROPIC_API_KEY en el archivo .env del proyecto y reinicia la API.',
+      'La generación con IA no está configurada: agrega ANTHROPIC_API_KEY (archivo .env o variable de entorno del servidor) y reinicia la API.',
       503
     );
   }

@@ -76,6 +76,22 @@ Las versiones se guardan solas en estos casos:
 
 Además puedes usar **Guardar versión actual** con un nombre, por ejemplo «Validado en junta». Se conservan las últimas 60 versiones de cada proceso; las autoguardadas más viejas se borran primero.
 
+## Despliegue (producción)
+
+Producción corre en un VPS de Hostinger, en `https://procesos.participajuarez.org`.
+
+**Flujo automático:** cada push a `main` ejecuta `.github/workflows/deploy.yml`: typecheck + pruebas, construye la imagen Docker y la publica en `ghcr.io/dagargon89/levantamiento-de-procesos`. En el VPS, Watchtower revisa la imagen cada minuto y reinicia solo la app, así que el cambio se ve en producción unos 2–4 minutos después del push. Las ramas y los PR solo corren las pruebas.
+
+**En el servidor** (`docker-compose.prod.yml`):
+- La app escucha en `127.0.0.1:3010` y el nginx del VPS la publica con HTTPS (`deploy/nginx-procesos.conf`).
+- La base SQLite vive en el volumen `procesos-data` (`DB_PATH=/data/procesos.db`), así que sobrevive a las actualizaciones.
+- Variables, definidas en el servidor y nunca en el repo: `APP_PASSWORD` (obligatoria: sin ella la app responde 503), `APP_USER` (por defecto `admin`) y `ANTHROPIC_API_KEY` (opcional, para la IA).
+- Toda la app está protegida con usuario y contraseña (HTTP Basic). Solo `/api/health` es público.
+
+**Respaldo de la base:** `docker run --rm -v levantamiento-procesos_procesos-data:/data -v "$PWD":/out alpine tar czf /out/procesos-data.tgz -C /data .`
+
+**Probar la imagen en local:** `docker build -t procesos . && docker run --rm -p 3001:3001 -e APP_PASSWORD=prueba procesos`
+
 ## Importar un diagrama
 
 En el panel **Diagrama en vivo**, el botón **Importar** carga pasos desde:

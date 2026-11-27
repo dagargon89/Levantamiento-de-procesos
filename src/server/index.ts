@@ -6,11 +6,18 @@ import path from 'node:path';
 import { getDb } from './db/index.js';
 import { seedDatabase } from './db/seed.js';
 import { createApp } from './app.js';
+import { resolveAuthFromEnv } from './auth.js';
 
 const db = getDb();
 seedDatabase(db);
 
-const app = createApp(db);
+const auth = resolveAuthFromEnv();
+const app = createApp(db, { auth });
+if (auth === 'locked') {
+  console.warn('APP_PASSWORD no está definido: la app responde 503 hasta configurarlo.');
+} else if (auth) {
+  console.log(`Acceso protegido con usuario "${auth.user}".`);
+}
 
 // Serve built frontend in production if dist/client exists
 const clientDistDir = path.resolve(process.cwd(), 'dist', 'client');
