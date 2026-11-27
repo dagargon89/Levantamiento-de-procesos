@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { createDatabase } from '../src/server/db/index.js';
 import { seedDatabase } from '../src/server/db/seed.js';
 import { createApp } from '../src/server/app.js';
+import { exportDiagramJson, importDiagram } from '../src/shared/diagramImport.js';
+import type { ProcesoCompleto } from '../src/shared/types.js';
 
 function setupTestApp() {
   const db = createDatabase(':memory:');
@@ -124,5 +126,54 @@ describe('API + SQLite Integración', () => {
     expect(csvText).toContain('→ FCFN-ADM-01 (Administración)');
     expect(csvText).toContain(',Fin,');
     expect(csvText).not.toContain(',next,');
+  });
+
+  it('importa el JSON exportado de un proceso en otro sin tocar el original', async () => {
+    const { app } = setupTestApp();
+    const json = { 'Content-Type': 'application/json' };
+    const original = (await (await app.request('/api/procesos/proc-ejemplo-fcfn-adm-01')).json()) as ProcesoCompleto;
+
+    const exported = JSON.stringify(exportDiagramJson(original));
+    const imported = importDiagram(exported);
+
+    const created = (await (
+      await app.request('/api/procesos', {
+        method: 'POST',
+        headers: json,
+        body: JSON.stringify({ nombre: 'Copia importada', withInitialStep: false }),
+      })
+    ).json()) as ProcesoCompleto;
+    const saveRes = await app.request(`/api/procesos/${created.ficha.id}`, {
+      method: 'PUT',
+      headers: json,
+      body: JSON.stringify({ ...created, pasos: imported.pasos }),
+    });
+    expect(saveRes.status).toBe(200);
+    const saved = (await saveRes.json()) as ProcesoCompleto;
+
+    const after = (await (await app.request('/api/procesos/proc-ejemplo-fcfn-adm-01')).json()) as ProcesoCompleto;
+    expect(after.pasos).toEqual(original.pasos);
+    expect(saved.pasos.map((p) => p.actividad)).toEqual(original.pasos.map((p) => p.actividad));
+    const originalIds = new Set(original.pasos.map((p) => p.id));
+    expect(saved.pasos.some((p) => originalIds.has(p.id))).toBe(false);
+  });
+
+  it('revierte todo el guardado si falla una escritura (transacción)', async () => {
+    const { app } = setupTestApp();
+    const original = (await (await app.request('/api/procesos/proc-ejemplo-fcfn-adm-01')).json()) as ProcesoCompleto;
+    const broken = {
+      ...original,
+      ficha: { ...original.ficha, nombre: 'Nombre que no debe guardarse' },
+      pasos: [...original.pasos, { ...original.pasos[0], id: 'paso-invalido', tipo: 'otro' }],
+    };
+    const res = await app.request(`/api/procesos/${original.ficha.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(broken),
+    });
+    expect(res.status).toBe(400);
+    const after = (await (await app.request('/api/procesos/proc-ejemplo-fcfn-adm-01')).json()) as ProcesoCompleto;
+    expect(after.ficha.nombre).toBe(original.ficha.nombre);
+    expect(after.pasos).toEqual(original.pasos);
   });
 });

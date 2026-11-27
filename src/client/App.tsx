@@ -1,10 +1,20 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { AlertTriangle, ChevronLeft, ChevronRight, Sparkles, Trash2, X } from 'lucide-react';
 import {
   BLOCK_DEFINITIONS,
   type BlockKey,
   type Catalogos,
   type EnlaceProceso,
+  type GenerarPasosResponse,
   type ProcesoCompleto,
   type ProcesoResumen,
   type RamaEnlace,
@@ -21,13 +31,104 @@ import { PasosBlock } from './components/blocks/PasosBlock';
 import { ExcepcionesBlock } from './components/blocks/ExcepcionesBlock';
 import { GestionBlock } from './components/blocks/GestionBlock';
 import { ValidacionBlock } from './components/blocks/ValidacionBlock';
-import { MacroMapModal } from './components/MacroMapModal';
-import { ExportModal } from './components/ExportModal';
+import type { DiagramImportPreset, DiagramImportRequest } from './components/DiagramImportModal';
+import type { PasosCaptureMode } from './components/blocks/PasosBlock';
 import type { SelectOption } from './components/InlineCreatableSelect';
+
+// Modals are only downloaded the first time they are opened.
+const MacroMapModal = lazy(() =>
+  import('./components/MacroMapModal').then((m) => ({ default: m.MacroMapModal }))
+);
+const ExportModal = lazy(() => import('./components/ExportModal').then((m) => ({ default: m.ExportModal })));
+const DiagramImportModal = lazy(() => import('./components/DiagramImportModal'));
+const HistorialModal = lazy(() => import('./components/HistorialModal'));
+
+const EMPTY_COMPLETION = {
+  contexto: false,
+  sipoc: false,
+  pasos: false,
+  excepciones: false,
+  gestion: false,
+  validacion: false,
+};
+
+function sameLinks(a: EnlaceProceso[], b: EnlaceProceso[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((l, i) => {
+      const o = b[i];
+      return (
+        l.id === o.id &&
+        l.origen_paso_id === o.origen_paso_id &&
+        l.destino_codigo === o.destino_codigo &&
+        l.destino_nombre === o.destino_nombre &&
+        l.destino_estado === o.destino_estado &&
+        l.origen_codigo === o.origen_codigo &&
+        l.origen_nombre === o.origen_nombre
+      );
+    })
+  );
+}
+
+/** Copies the server-owned fields of a save response, keeping object identity when nothing changed. */
+function mergeServerFields(curr: ProcesoCompleto | null, saved: ProcesoCompleto): ProcesoCompleto | null {
+  if (!curr || curr.ficha.id !== saved.ficha.id) return curr;
+  const f = curr.ficha;
+  const s = saved.ficha;
+  const fichaSame =
+    f.codigo === s.codigo &&
+    f.prefijo === s.prefijo &&
+    f.consecutivo === s.consecutivo &&
+    f.codigo_congelado === s.codigo_congelado &&
+    f.estado === s.estado &&
+    f.entidad_nombre === s.entidad_nombre &&
+    f.area_nombre === s.area_nombre;
+  const outSame = sameLinks(curr.enlaces_salientes, saved.enlaces_salientes);
+  const inSame = sameLinks(curr.enlaces_entrantes, saved.enlaces_entrantes);
+  if (fichaSame && outSame && inSame) return curr;
+  return {
+    ...curr,
+    ficha: fichaSame
+      ? f
+      : {
+          ...f,
+          codigo: s.codigo,
+          prefijo: s.prefijo,
+          consecutivo: s.consecutivo,
+          codigo_congelado: s.codigo_congelado,
+          estado: s.estado,
+          entidad_nombre: s.entidad_nombre,
+          area_nombre: s.area_nombre,
+        },
+    enlaces_salientes: outSame ? curr.enlaces_salientes : saved.enlaces_salientes,
+    enlaces_entrantes: inSame ? curr.enlaces_entrantes : saved.enlaces_entrantes,
+  };
+}
+
+/** True when the process uses a role/tool/funder the server will add to the catalogs on save. */
+function hasNewCatalogNames(proc: ProcesoCompleto, cats: Catalogos): boolean {
+  const norm = (s: string) => s.trim().toLowerCase();
+  const known = (list: Array<{ nombre: string }>) => new Set(list.map((i) => norm(i.nombre)));
+  const roles = known(cats.roles);
+  const tools = known(cats.herramientas);
+  const funders = known(cats.financiadores);
+  const isNew = (name: string, set: Set<string>) => Boolean(name.trim()) && !set.has(norm(name));
+  return (
+    isNew(proc.ficha.dueno_rol, roles) ||
+    isNew(proc.ficha.suplente_rol, roles) ||
+    proc.pasos.some((p) => isNew(p.rol, roles) || (p.tipo === 'tarea' && isNew(p.herramienta, tools))) ||
+    proc.excepciones.some((e) => isNew(e.rol_decide, roles)) ||
+    isNew(proc.campos_gestion.financiador, funders)
+  );
+}
 
 export const App: React.FC = () => {
   const [darkMode, setDarkMode] = useState<boolean>(() => {
-    return localStorage.getItem('procesos-theme') === 'dark';
+    try {
+      return localStorage.getItem('procesos-theme') === 'dark';
+    } catch {
+      return false;
+    }
   });
   const [catalogos, setCatalogos] = useState<Catalogos>({
     entidades: [],
@@ -47,17 +148,30 @@ export const App: React.FC = () => {
   const [layoutMode, setLayoutMode] = useState<WorkspaceLayoutMode>('split');
   const [macroMapOpen, setMacroMapOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [importPreset, setImportPreset] = useState<DiagramImportPreset | null>(null);
+  const [pasosCaptureMode, setPasosCaptureMode] = useState<PasosCaptureMode>('manual');
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dirtyRef = useRef(false);
+  /** Incremented on every local edit; a save only clears `dirty` if no edit happened meanwhile. */
+  const editVersionRef = useRef(0);
+  const inFlightSaveRef = useRef<Promise<boolean> | null>(null);
   const latestProcesoRef = useRef<ProcesoCompleto | null>(null);
+  const catalogosRef = useRef(catalogos);
+  catalogosRef.current = catalogos;
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
-    localStorage.setItem('procesos-theme', darkMode ? 'dark' : 'light');
+    try {
+      localStorage.setItem('procesos-theme', darkMode ? 'dark' : 'light');
+    } catch {
+      // Storage unavailable (private mode): theme just isn't remembered.
+    }
   }, [darkMode]);
 
   const showToast = useCallback((msg: string) => {
@@ -77,59 +191,87 @@ export const App: React.FC = () => {
     return { cats, list, links };
   }, []);
 
+  const loadProceso = useCallback((loaded: ProcesoCompleto) => {
+    setProceso(loaded);
+    latestProcesoRef.current = loaded;
+    dirtyRef.current = false;
+  }, []);
+
   useEffect(() => {
     (async () => {
       try {
         const { list } = await refreshMetadata();
         if (list.length > 0) {
-          const first = await api.getProceso(list[0].id);
-          setProceso(first);
-          latestProcesoRef.current = first;
+          loadProceso(await api.getProceso(list[0].id));
         } else {
-          const created = await api.createProceso();
-          setProceso(created);
-          latestProcesoRef.current = created;
+          loadProceso(await api.createProceso());
           await refreshMetadata();
         }
       } finally {
         setLoading(false);
       }
     })();
-  }, [refreshMetadata]);
+  }, [refreshMetadata, loadProceso]);
 
-  const flushSave = useCallback(
-    async (procToSave: ProcesoCompleto) => {
-      setSaveStatus('saving');
+  /**
+   * Saves the latest local version if it has unsaved edits. Saves never overlap:
+   * a call made while another save is running waits for it and then saves what
+   * is still pending. Resolves to false if the save failed.
+   */
+  const flushSave = useCallback(async (): Promise<boolean> => {
+    while (inFlightSaveRef.current) await inFlightSaveRef.current;
+    const procToSave = latestProcesoRef.current;
+    if (!procToSave || !dirtyRef.current) return true;
+
+    const version = editVersionRef.current;
+    setSaveStatus('saving');
+    const run = (async () => {
       try {
         const saved = await api.saveProceso(procToSave.ficha.id, procToSave);
         setProceso((curr) => {
-          if (!curr || curr.ficha.id !== saved.ficha.id) return curr;
-          return {
-            ...curr,
-            ficha: {
-              ...curr.ficha,
-              codigo: saved.ficha.codigo,
-              prefijo: saved.ficha.prefijo,
-              consecutivo: saved.ficha.consecutivo,
-              codigo_congelado: saved.ficha.codigo_congelado,
-              estado: saved.ficha.estado,
-              entidad_nombre: saved.ficha.entidad_nombre,
-              area_nombre: saved.ficha.area_nombre,
-            },
-            enlaces_salientes: saved.enlaces_salientes,
-            enlaces_entrantes: saved.enlaces_entrantes,
-          };
+          const merged = mergeServerFields(curr, saved);
+          if (merged && merged.ficha.id === procToSave.ficha.id) latestProcesoRef.current = merged;
+          return merged;
         });
-        dirtyRef.current = false;
-        setSaveStatus('saved');
-        await refreshMetadata();
+        if (editVersionRef.current === version) {
+          dirtyRef.current = false;
+          setSaveStatus('saved');
+        }
+        // Only refresh the metadata this save can have changed.
+        const refreshes: Array<Promise<unknown>> = [api.listProcesos().then(setProcesos)];
+        if (hasNewCatalogNames(procToSave, catalogosRef.current)) {
+          refreshes.push(api.getCatalogos().then(setCatalogos));
+        }
+        if (
+          !sameLinks(procToSave.enlaces_salientes, saved.enlaces_salientes) ||
+          !sameLinks(procToSave.enlaces_entrantes, saved.enlaces_entrantes)
+        ) {
+          refreshes.push(api.listEnlaces().then(setAllEnlaces));
+        }
+        await Promise.all(refreshes);
+        return true;
       } catch (err) {
         console.error(err);
         setSaveStatus('error');
+        return false;
       }
-    },
-    [refreshMetadata]
-  );
+    })();
+    inFlightSaveRef.current = run;
+    try {
+      return await run;
+    } finally {
+      inFlightSaveRef.current = null;
+    }
+  }, []);
+
+  /** Cancels the debounce timer and saves pending edits right away. */
+  const flushPending = useCallback(async () => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    return flushSave();
+  }, [flushSave]);
 
   const handleChangeProceso = useCallback(
     (updater: (prev: ProcesoCompleto) => ProcesoCompleto) => {
@@ -137,32 +279,24 @@ export const App: React.FC = () => {
         if (!prev) return prev;
         const next = updater(prev);
         latestProcesoRef.current = next;
-        dirtyRef.current = true;
-        setSaveStatus('saving');
-        if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = setTimeout(() => {
-          if (latestProcesoRef.current) {
-            void flushSave(latestProcesoRef.current);
-          }
-        }, 500);
         return next;
       });
+      dirtyRef.current = true;
+      editVersionRef.current += 1;
+      setSaveStatus('saving');
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => {
+        saveTimerRef.current = null;
+        void flushSave();
+      }, 500);
     },
     [flushSave]
   );
 
   const handleSelectProceso = useCallback(
     async (id: string, openUnified = false) => {
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-      if (dirtyRef.current && latestProcesoRef.current) {
-        await flushSave(latestProcesoRef.current);
-      }
-      const loaded = await api.getProceso(id);
-      setProceso(loaded);
-      latestProcesoRef.current = loaded;
+      await flushPending();
+      loadProceso(await api.getProceso(id));
       setActiveStepId(null);
       setSaveStatus('idle');
       if (openUnified) {
@@ -170,164 +304,295 @@ export const App: React.FC = () => {
         setLayoutMode('diagram');
       }
     },
-    [flushSave]
+    [flushPending, loadProceso]
   );
 
-  const handleNewProceso = async () => {
-    if (dirtyRef.current && latestProcesoRef.current) {
-      await flushSave(latestProcesoRef.current);
-    }
+  const reloadCurrentProceso = useCallback(async () => {
+    const current = latestProcesoRef.current;
+    if (current) loadProceso(await api.getProceso(current.ficha.id));
+  }, [loadProceso]);
+
+  const handleNewProceso = useCallback(async () => {
+    await flushPending();
+    const current = latestProcesoRef.current;
     const created = await api.createProceso({
-      entidad_id: proceso?.ficha.entidad_id ?? null,
-      area_id: proceso?.ficha.area_id ?? null,
+      entidad_id: current?.ficha.entidad_id ?? null,
+      area_id: current?.ficha.area_id ?? null,
     });
     await refreshMetadata();
-    setProceso(created);
-    latestProcesoRef.current = created;
+    loadProceso(created);
     setActiveBlock('contexto');
     setActiveStepId(null);
-    if (layoutMode === 'diagram') setLayoutMode('split');
+    setLayoutMode((m) => (m === 'diagram' ? 'split' : m));
     showToast('Nuevo proceso creado');
-  };
+  }, [flushPending, refreshMetadata, loadProceso, showToast]);
 
-  const confirmDeleteProceso = async () => {
-    if (!proceso) return;
+  const confirmDeleteProceso = useCallback(async () => {
+    const current = latestProcesoRef.current;
+    if (!current) return;
     setDeleteConfirmOpen(false);
-    const { nextProcesoId } = await api.deleteProceso(proceso.ficha.id);
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    dirtyRef.current = false;
+    while (inFlightSaveRef.current) await inFlightSaveRef.current;
+    const { nextProcesoId } = await api.deleteProceso(current.ficha.id);
     await refreshMetadata();
-    const next = await api.getProceso(nextProcesoId);
-    setProceso(next);
-    latestProcesoRef.current = next;
+    loadProceso(await api.getProceso(nextProcesoId));
     setActiveStepId(null);
     showToast('Proceso eliminado');
-  };
+  }, [refreshMetadata, loadProceso, showToast]);
 
   // --- Inline catalog creators ---
-  const handleCreateEntidad = async (
-    nombre: string,
-    abbr?: string
-  ): Promise<SelectOption | null> => {
-    const created = await api.createEntidad(nombre, abbr);
-    await refreshMetadata();
-    showToast(`Entidad "${created.nombre}" (${created.abreviatura}) agregada`);
-    return { value: created.id, label: created.nombre, badge: created.abreviatura };
-  };
+  const handleCreateEntidad = useCallback(
+    async (nombre: string, abbr?: string): Promise<SelectOption | null> => {
+      const created = await api.createEntidad(nombre, abbr);
+      await refreshMetadata();
+      showToast(`Entidad "${created.nombre}" (${created.abreviatura}) agregada`);
+      return { value: created.id, label: created.nombre, badge: created.abreviatura };
+    },
+    [refreshMetadata, showToast]
+  );
 
-  const handleCreateArea = async (nombre: string, abbr?: string): Promise<SelectOption | null> => {
-    const { area, abbrCollisionWith } = await api.createArea(nombre, abbr);
-    await refreshMetadata();
-    showToast(
-      abbrCollisionWith
-        ? `Área "${area.nombre}" (${area.abreviatura}) creada. Aviso: misma sigla que "${abbrCollisionWith}".`
-        : `Área "${area.nombre}" (${area.abreviatura}) agregada`
-    );
-    return { value: area.id, label: area.nombre, badge: area.abreviatura };
-  };
+  const handleCreateArea = useCallback(
+    async (nombre: string, abbr?: string): Promise<SelectOption | null> => {
+      const { area, abbrCollisionWith } = await api.createArea(nombre, abbr);
+      await refreshMetadata();
+      showToast(
+        abbrCollisionWith
+          ? `Área "${area.nombre}" (${area.abreviatura}) creada. Aviso: misma sigla que "${abbrCollisionWith}".`
+          : `Área "${area.nombre}" (${area.abreviatura}) agregada`
+      );
+      return { value: area.id, label: area.nombre, badge: area.abreviatura };
+    },
+    [refreshMetadata, showToast]
+  );
 
-  const handleCreateRol = async (nombre: string): Promise<SelectOption | null> => {
-    const item = await api.createCatalogoItem('rol', nombre);
-    await refreshMetadata();
-    return { value: item.nombre, label: item.nombre };
-  };
-
-  const handleCreateHerramienta = async (nombre: string): Promise<SelectOption | null> => {
-    const item = await api.createCatalogoItem('herramienta', nombre);
-    await refreshMetadata();
-    return { value: item.nombre, label: item.nombre };
-  };
-
-  const handleCreateFinanciador = async (nombre: string): Promise<SelectOption | null> => {
-    const item = await api.createCatalogoItem('financiador', nombre);
-    await refreshMetadata();
-    return { value: item.nombre, label: item.nombre };
-  };
+  const createCatalogItem = useCallback(
+    async (tipo: 'rol' | 'herramienta' | 'financiador', nombre: string): Promise<SelectOption | null> => {
+      const item = await api.createCatalogoItem(tipo, nombre);
+      setCatalogos(await api.getCatalogos());
+      return { value: item.nombre, label: item.nombre };
+    },
+    []
+  );
+  const handleCreateRol = useCallback((nombre: string) => createCatalogItem('rol', nombre), [createCatalogItem]);
+  const handleCreateHerramienta = useCallback(
+    (nombre: string) => createCatalogItem('herramienta', nombre),
+    [createCatalogItem]
+  );
+  const handleCreateFinanciador = useCallback(
+    (nombre: string) => createCatalogItem('financiador', nombre),
+    [createCatalogItem]
+  );
 
   // --- Cross-area link handlers ---
-  const handleCreateEnlaceForCurrent = async (input: {
-    origen_paso_id: string | null;
-    rama?: RamaEnlace;
-    destino_proceso_id: string;
-    tipo_enlace: TipoEnlace;
-    nota?: string;
-  }) => {
-    if (!proceso) return;
-    if (dirtyRef.current && latestProcesoRef.current) {
-      await flushSave(latestProcesoRef.current);
-    }
-    await api.createEnlace({
-      origen_proceso_id: proceso.ficha.id,
-      ...input,
-    });
-    const refreshed = await api.getProceso(proceso.ficha.id);
-    setProceso(refreshed);
-    latestProcesoRef.current = refreshed;
-    await refreshMetadata();
-    showToast('Procesos enlazados correctamente');
-  };
+  const handleCreateEnlaceForCurrent = useCallback(
+    async (input: {
+      origen_paso_id: string | null;
+      rama?: RamaEnlace;
+      destino_proceso_id: string;
+      tipo_enlace: TipoEnlace;
+      nota?: string;
+    }) => {
+      const current = latestProcesoRef.current;
+      if (!current) return;
+      await flushPending();
+      await api.createEnlace({ origen_proceso_id: current.ficha.id, ...input });
+      await reloadCurrentProceso();
+      await refreshMetadata();
+      showToast('Procesos enlazados correctamente');
+    },
+    [flushPending, reloadCurrentProceso, refreshMetadata, showToast]
+  );
 
-  const handleCreateDraftAndLink = async (input: {
-    origen_paso_id: string;
-    rama: RamaEnlace;
-    nombre: string;
-    area_id: string | null;
-    tipo_enlace: TipoEnlace;
-    nota?: string;
-  }) => {
-    if (!proceso) return;
-    if (dirtyRef.current && latestProcesoRef.current) {
-      await flushSave(latestProcesoRef.current);
-    }
-    const draft = await api.createProceso({
-      nombre: input.nombre,
-      entidad_id: proceso.ficha.entidad_id,
-      area_id: input.area_id,
-      estado: 'borrador',
-      withInitialStep: false,
-    });
-    await api.createEnlace({
-      origen_proceso_id: proceso.ficha.id,
-      origen_paso_id: input.origen_paso_id,
-      rama: input.rama,
-      destino_proceso_id: draft.ficha.id,
-      tipo_enlace: input.tipo_enlace,
-      nota: input.nota,
-    });
-    const refreshed = await api.getProceso(proceso.ficha.id);
-    setProceso(refreshed);
-    latestProcesoRef.current = refreshed;
-    await refreshMetadata();
-    showToast(
-      `Borrador "${draft.ficha.codigo || draft.ficha.nombre}" creado y enlazado inline`
-    );
-  };
+  const handleCreateDraftAndLink = useCallback(
+    async (input: {
+      origen_paso_id: string;
+      rama: RamaEnlace;
+      nombre: string;
+      area_id: string | null;
+      tipo_enlace: TipoEnlace;
+      nota?: string;
+    }) => {
+      const current = latestProcesoRef.current;
+      if (!current) return;
+      await flushPending();
+      const draft = await api.createProceso({
+        nombre: input.nombre,
+        entidad_id: current.ficha.entidad_id,
+        area_id: input.area_id,
+        estado: 'borrador',
+        withInitialStep: false,
+      });
+      await api.createEnlace({
+        origen_proceso_id: current.ficha.id,
+        origen_paso_id: input.origen_paso_id,
+        rama: input.rama,
+        destino_proceso_id: draft.ficha.id,
+        tipo_enlace: input.tipo_enlace,
+        nota: input.nota,
+      });
+      await reloadCurrentProceso();
+      await refreshMetadata();
+      showToast(`Borrador "${draft.ficha.codigo || draft.ficha.nombre}" creado y enlazado inline`);
+    },
+    [flushPending, reloadCurrentProceso, refreshMetadata, showToast]
+  );
 
-  const handleCreateEnlaceGlobal = async (input: {
-    origen_proceso_id: string;
-    origen_paso_id: string | null;
-    destino_proceso_id: string;
-    tipo_enlace: TipoEnlace;
-    nota?: string;
-  }) => {
-    await api.createEnlace(input);
-    await refreshMetadata();
-    if (proceso) {
-      const refreshed = await api.getProceso(proceso.ficha.id);
-      setProceso(refreshed);
-      latestProcesoRef.current = refreshed;
-    }
-    showToast('Conexión creada en el mapa de red');
-  };
+  const handleCreateEnlaceGlobal = useCallback(
+    async (input: {
+      origen_proceso_id: string;
+      origen_paso_id: string | null;
+      destino_proceso_id: string;
+      tipo_enlace: TipoEnlace;
+      nota?: string;
+    }) => {
+      await flushPending();
+      await api.createEnlace(input);
+      await refreshMetadata();
+      await reloadCurrentProceso();
+      showToast('Conexión creada en el mapa de red');
+    },
+    [flushPending, refreshMetadata, reloadCurrentProceso, showToast]
+  );
 
-  const handleDeleteEnlace = async (id: string) => {
-    await api.deleteEnlace(id);
-    await refreshMetadata();
-    if (proceso) {
-      const refreshed = await api.getProceso(proceso.ficha.id);
-      setProceso(refreshed);
-      latestProcesoRef.current = refreshed;
+  const handleDeleteEnlace = useCallback(
+    async (id: string) => {
+      await flushPending();
+      await api.deleteEnlace(id);
+      await refreshMetadata();
+      await reloadCurrentProceso();
+      showToast('Enlace eliminado');
+    },
+    [flushPending, refreshMetadata, reloadCurrentProceso, showToast]
+  );
+
+  // --- Diagram import ---
+  const handleImportDiagram = useCallback(
+    async ({ modo, pasos, nombre, origen }: DiagramImportRequest) => {
+      if (!latestProcesoRef.current) return;
+
+      // Pending edits are saved first so the history snapshot (and the new steps) start from them.
+      if (!(await flushPending())) throw new Error('No se pudieron guardar los cambios del proceso actual.');
+      const current = latestProcesoRef.current;
+      if (!current) return;
+
+      if (modo === 'nuevo') {
+        const created = await api.createProceso({
+          nombre,
+          entidad_id: current.ficha.entidad_id,
+          area_id: current.ficha.area_id,
+          withInitialStep: false,
+        });
+        const saved = await api.saveProceso(created.ficha.id, {
+          ...created,
+          pasos: pasos.map((p, i) => ({ ...p, orden: i + 1 })),
+        });
+        await refreshMetadata();
+        loadProceso(saved);
+        setActiveStepId(null);
+        setSaveStatus('saved');
+        showToast(`Proceso "${saved.ficha.codigo || saved.ficha.nombre}" creado con ${pasos.length} pasos importados`);
+        return;
+      }
+
+      // Keep the current design in the history so this change can be undone.
+      await api.guardarVersion(current.ficha.id, {
+        origen: origen === 'ia' ? 'ia' : 'importacion',
+        descripcion:
+          origen === 'ia'
+            ? `Antes de ${modo === 'agregar' ? 'agregar' : 'aplicar'} ${pasos.length} pasos generados con IA`
+            : `Antes de ${modo === 'agregar' ? 'agregar' : 'importar'} ${pasos.length} pasos`,
+      });
+
+      const merged = modo === 'agregar' ? [...current.pasos, ...pasos] : pasos;
+      const next: ProcesoCompleto = { ...current, pasos: merged.map((p, i) => ({ ...p, orden: i + 1 })) };
+      latestProcesoRef.current = next;
+      dirtyRef.current = true;
+      editVersionRef.current += 1;
+      setProceso(next);
+      setActiveStepId(null);
+      if (!(await flushSave())) throw new Error('No se pudo guardar el proceso con los pasos importados.');
+      showToast(
+        modo === 'agregar'
+          ? `${pasos.length} pasos importados agregados al final`
+          : `Pasos reemplazados por ${pasos.length} pasos importados`
+      );
+    },
+    [flushPending, flushSave, refreshMetadata, loadProceso, showToast]
+  );
+
+  // --- Stable callbacks for memoized children ---
+  const toggleDark = useCallback(() => setDarkMode((d) => !d), []);
+  const selectProceso = useCallback((id: string) => void handleSelectProceso(id), [handleSelectProceso]);
+  const selectProcesoFromMap = useCallback(
+    (id: string, openUnified?: boolean) => void handleSelectProceso(id, openUnified),
+    [handleSelectProceso]
+  );
+  const newProceso = useCallback(() => void handleNewProceso(), [handleNewProceso]);
+  const openMacroMap = useCallback(() => setMacroMapOpen(true), []);
+  const closeMacroMap = useCallback(() => setMacroMapOpen(false), []);
+  const openExport = useCallback(() => setExportOpen(true), []);
+  const closeExport = useCallback(() => setExportOpen(false), []);
+  const openHistory = useCallback(() => setHistoryOpen(true), []);
+  const closeHistory = useCallback(() => setHistoryOpen(false), []);
+  const saveBeforeSnapshot = useCallback(() => flushPending(), [flushPending]);
+  const handleRestoreVersion = useCallback(
+    async (versionId: string) => {
+      if (!(await flushPending())) throw new Error('No se pudieron guardar los cambios pendientes.');
+      const current = latestProcesoRef.current;
+      if (!current) return;
+      const restored = await api.restaurarVersion(current.ficha.id, versionId);
+      loadProceso(restored);
+      setActiveStepId(null);
+      setSaveStatus('saved');
+      await refreshMetadata();
+      showToast('Versión restaurada. El diseño anterior quedó guardado en el historial.');
+    },
+    [flushPending, loadProceso, refreshMetadata, showToast]
+  );
+
+  const openImport = useCallback(() => {
+    setImportPreset(null);
+    setImportOpen(true);
+  }, []);
+  const closeImport = useCallback(() => {
+    setImportOpen(false);
+    setImportPreset(null);
+  }, []);
+  /** AI-generated steps open in the import preview so they are reviewed before applying. */
+  const reviewGeneratedSteps = useCallback((result: GenerarPasosResponse) => {
+    setImportPreset({
+      text: JSON.stringify(result.diagrama, null, 2),
+      origen: 'ia',
+      notas: result.supuestos,
+      modelo: result.modelo,
+    });
+    setImportOpen(true);
+  }, []);
+  const confirmImport = useCallback(
+    async (request: DiagramImportRequest) => {
+      await handleImportDiagram(request);
+      // Show the resulting steps for manual fine-tuning.
+      setPasosCaptureMode('manual');
+    },
+    [handleImportDiagram]
+  );
+  const openDeleteConfirm = useCallback(() => setDeleteConfirmOpen(true), []);
+  const clearFocus = useCallback(() => setFocusedStepId(null), []);
+  const clearForcedDiagramMode = useCallback(() => setForcedDiagramMode(null), []);
+  const jumpToIssue = useCallback((block: BlockKey, stepId?: string) => {
+    setActiveBlock(block);
+    if (stepId) {
+      setFocusedStepId(stepId);
+      setActiveStepId(stepId);
     }
-    showToast('Enlace eliminado');
-  };
+  }, []);
+  const clickDiagramStep = useCallback((stepId: string) => {
+    setActiveBlock('pasos');
+    setFocusedStepId(stepId);
+    setActiveStepId(stepId);
+    setLayoutMode((m) => (m === 'diagram' ? 'split' : m));
+  }, []);
 
   const roleOptions: SelectOption[] = useMemo(() => {
     const seen = new Set<string>();
@@ -353,24 +618,17 @@ export const App: React.FC = () => {
     [catalogos.herramientas]
   );
 
+  // Validation walks the step graph: run it at low priority so typing stays fluid.
+  const deferredProceso = useDeferredValue(proceso);
+
   const issues = useMemo(
-    () => (proceso ? validateProceso(proceso, procesos) : []),
-    [proceso, procesos]
+    () => (deferredProceso ? validateProceso(deferredProceso, procesos) : []),
+    [deferredProceso, procesos]
   );
 
   const completion = useMemo(
-    () =>
-      proceso
-        ? computeBlockCompletion(proceso)
-        : {
-            contexto: false,
-            sipoc: false,
-            pasos: false,
-            excepciones: false,
-            gestion: false,
-            validacion: false,
-          },
-    [proceso]
+    () => (deferredProceso ? computeBlockCompletion(deferredProceso) : EMPTY_COMPLETION),
+    [deferredProceso]
   );
 
   const issueCountByBlock = useMemo(() => {
@@ -404,12 +662,12 @@ export const App: React.FC = () => {
         totalEnlaces={allEnlaces.length}
         saveStatus={saveStatus}
         darkMode={darkMode}
-        onToggleDark={() => setDarkMode((d) => !d)}
-        onSelectProceso={(id) => void handleSelectProceso(id)}
-        onNewProceso={() => void handleNewProceso()}
-        onOpenMacroMap={() => setMacroMapOpen(true)}
-        onOpenExport={() => setExportOpen(true)}
-        onDeleteProceso={() => setDeleteConfirmOpen(true)}
+        onToggleDark={toggleDark}
+        onSelectProceso={selectProceso}
+        onNewProceso={newProceso}
+        onOpenMacroMap={openMacroMap}
+        onOpenExport={openExport}
+        onDeleteProceso={openDeleteConfirm}
       />
 
       <main className="flex-1 max-w-[1680px] w-full mx-auto px-4 py-3.5 space-y-3.5">
@@ -430,7 +688,7 @@ export const App: React.FC = () => {
           <div className="flex items-center gap-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 px-3.5 py-2 text-xs text-indigo-900 dark:text-indigo-200">
             <AlertTriangle className="w-4 h-4 text-indigo-600 shrink-0" />
             <span>
-              <strong>Proceso en borrador:</strong> Aún no tiene pasos capturados. Completa sus bloques durante la junta con el área correspondiente.
+              <strong>Proceso en borrador:</strong> Aún no tiene pasos capturados. Completa sus bloques durante la junta con el área correspondiente, o importa un diagrama desde el panel <strong>Diagrama en vivo</strong>.
             </span>
           </div>
         )}
@@ -488,7 +746,7 @@ export const App: React.FC = () => {
                   onChange={handleChangeProceso}
                   onCreateEnlace={handleCreateEnlaceForCurrent}
                   onDeleteEnlace={handleDeleteEnlace}
-                  onNavigateProceso={(id) => void handleSelectProceso(id)}
+                  onNavigateProceso={selectProceso}
                 />
               )}
 
@@ -502,7 +760,7 @@ export const App: React.FC = () => {
                   focusedStepId={focusedStepId}
                   activeStepId={activeStepId}
                   onActiveStepChange={setActiveStepId}
-                  onClearFocus={() => setFocusedStepId(null)}
+                  onClearFocus={clearFocus}
                   onChange={handleChangeProceso}
                   onCreateRol={handleCreateRol}
                   onCreateHerramienta={handleCreateHerramienta}
@@ -510,7 +768,10 @@ export const App: React.FC = () => {
                   onCreateDraftAndLink={handleCreateDraftAndLink}
                   onCreateEnlace={handleCreateEnlaceForCurrent}
                   onDeleteEnlace={handleDeleteEnlace}
-                  onNavigateProceso={(id) => void handleSelectProceso(id)}
+                  onNavigateProceso={selectProceso}
+                  captureMode={pasosCaptureMode}
+                  onCaptureModeChange={setPasosCaptureMode}
+                  onGeneratedSteps={reviewGeneratedSteps}
                 />
               )}
 
@@ -538,13 +799,7 @@ export const App: React.FC = () => {
                   proceso={proceso}
                   issues={issues}
                   onChange={handleChangeProceso}
-                  onJumpToIssue={(block, stepId) => {
-                    setActiveBlock(block);
-                    if (stepId) {
-                      setFocusedStepId(stepId);
-                      setActiveStepId(stepId);
-                    }
-                  }}
+                  onJumpToIssue={jumpToIssue}
                 />
               )}
 
@@ -585,38 +840,54 @@ export const App: React.FC = () => {
                 darkMode={darkMode}
                 activeStepId={activeStepId}
                 forcedViewMode={forcedDiagramMode}
-                onClearForcedViewMode={() => setForcedDiagramMode(null)}
-                onClickStep={(stepId) => {
-                  setActiveBlock('pasos');
-                  setFocusedStepId(stepId);
-                  setActiveStepId(stepId);
-                  if (layoutMode === 'diagram') setLayoutMode('split');
-                }}
-                onNavigateProceso={(id) => void handleSelectProceso(id)}
+                onClearForcedViewMode={clearForcedDiagramMode}
+                onClickStep={clickDiagramStep}
+                onNavigateProceso={selectProceso}
+                onOpenImport={openImport}
+                onOpenHistory={openHistory}
               />
             </aside>
           )}
         </div>
       </main>
 
-      <MacroMapModal
-        open={macroMapOpen}
-        onClose={() => setMacroMapOpen(false)}
-        procesos={procesos}
-        enlaces={allEnlaces}
-        catalogos={catalogos}
-        currentProcesoId={proceso.ficha.id}
-        onSelectProceso={(id, openUnified) => void handleSelectProceso(id, openUnified)}
-        onCreateEnlace={handleCreateEnlaceGlobal}
-        onDeleteEnlace={handleDeleteEnlace}
-      />
+      <Suspense fallback={null}>
+        {macroMapOpen && (
+          <MacroMapModal
+            open
+            onClose={closeMacroMap}
+            procesos={procesos}
+            enlaces={allEnlaces}
+            catalogos={catalogos}
+            currentProcesoId={proceso.ficha.id}
+            onSelectProceso={selectProcesoFromMap}
+            onCreateEnlace={handleCreateEnlaceGlobal}
+            onDeleteEnlace={handleDeleteEnlace}
+          />
+        )}
 
-      <ExportModal
-        open={exportOpen}
-        onClose={() => setExportOpen(false)}
-        catalogos={catalogos}
-        procesos={procesos}
-      />
+        {exportOpen && <ExportModal open onClose={closeExport} catalogos={catalogos} procesos={procesos} />}
+
+        {importOpen && (
+          <DiagramImportModal
+            proceso={proceso}
+            darkMode={darkMode}
+            onClose={closeImport}
+            onConfirm={confirmImport}
+            preset={importPreset}
+          />
+        )}
+
+        {historyOpen && (
+          <HistorialModal
+            proceso={proceso}
+            darkMode={darkMode}
+            onClose={closeHistory}
+            onRestore={handleRestoreVersion}
+            onBeforeSnapshot={saveBeforeSnapshot}
+          />
+        )}
+      </Suspense>
 
       {/* In-app Delete Confirmation Modal (Rule 6.4) */}
       {deleteConfirmOpen && (

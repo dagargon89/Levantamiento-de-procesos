@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
+  ChevronDown,
   Download,
-  Image as ImageIcon,
+  History,
   Layers,
   Maximize,
+  Upload,
   Workflow,
   ZoomIn,
   ZoomOut,
@@ -14,12 +16,12 @@ import {
   computeSingleDiagramLayout,
   computeUnifiedDiagramLayout,
   DIAGRAM_METRICS,
-  getAreaColor,
   renderExportSvgString,
-  wrapText,
 } from '@shared/diagram';
+import { exportDiagramJson, exportDiagramMermaid } from '@shared/diagramImport';
 import { slugifyFilename } from '@shared/coding';
-import { api, downloadPng2xFile, downloadSvgFile } from '../api';
+import { api, downloadPng2xFile, downloadSvgFile, triggerBlobDownload } from '../api';
+import { DiagramSvg } from './DiagramSvg';
 
 interface DiagramPanelProps {
   proceso: ProcesoCompleto;
@@ -29,9 +31,13 @@ interface DiagramPanelProps {
   onClearForcedViewMode?: () => void;
   onClickStep: (stepId: string) => void;
   onNavigateProceso: (id: string) => void;
+  onOpenImport: () => void;
+  onOpenHistory: () => void;
 }
 
-export const DiagramPanel: React.FC<DiagramPanelProps> = ({
+const linkSignature = (links: EnlaceProceso[]) => links.map((l) => `${l.id}:${l.destino_proceso_id}`).join('|');
+
+export const DiagramPanel = memo(function DiagramPanel({
   proceso,
   darkMode,
   activeStepId,
@@ -39,21 +45,31 @@ export const DiagramPanel: React.FC<DiagramPanelProps> = ({
   onClearForcedViewMode,
   onClickStep,
   onNavigateProceso,
-}) => {
+  onOpenImport,
+  onOpenHistory,
+}: DiagramPanelProps) {
   const [viewMode, setViewMode] = useState<'single' | 'unified'>('single');
   const [zoomMode, setZoomMode] = useState<'fit' | 'manual'>('fit');
   const [manualScale, setManualScale] = useState<number>(1);
   const [containerWidth, setContainerWidth] = useState<number>(640);
   const canvasRef = useRef<HTMLDivElement>(null);
+  const downloadMenuRef = useRef<HTMLDetailsElement>(null);
 
   const [chainData, setChainData] = useState<{
+    rootId: string;
     processes: ProcesoCompleto[];
     links: EnlaceProceso[];
   } | null>(null);
   const [loadingChain, setLoadingChain] = useState(false);
 
-  const hasConnections =
-    proceso.enlaces_salientes.length > 0 || proceso.enlaces_entrantes.length > 0;
+  // Layout work runs at low priority so typing in the capture blocks stays fluid.
+  const deferred = useDeferredValue(proceso);
+  const { pasos, enlaces_salientes, enlaces_entrantes } = deferred;
+  const fichaId = deferred.ficha.id;
+  const fichaCodigo = deferred.ficha.codigo;
+
+  const hasConnections = proceso.enlaces_salientes.length > 0 || proceso.enlaces_entrantes.length > 0;
+  const chainSignature = `${linkSignature(proceso.enlaces_salientes)}#${linkSignature(proceso.enlaces_entrantes)}`;
 
   useEffect(() => {
     if (forcedViewMode) {
@@ -80,42 +96,45 @@ export const DiagramPanel: React.FC<DiagramPanelProps> = ({
     return () => ro.disconnect();
   }, []);
 
+  // The chain only changes when links change; edits to the current process are
+  // patched in locally below, so typing never triggers a refetch.
   useEffect(() => {
     if (viewMode !== 'unified') return;
-    let cancelled = false;
+    const controller = new AbortController();
+    const rootId = proceso.ficha.id;
     setLoadingChain(true);
     api
-      .getCadena(proceso.ficha.id)
-      .then((data) => {
-        if (!cancelled) {
-          const patched = data.processes.map((p) =>
-            p.ficha.id === proceso.ficha.id ? proceso : p
-          );
-          setChainData({ processes: patched, links: data.links });
-        }
+      .getCadena(rootId, controller.signal)
+      .then((data) => setChainData({ rootId, ...data }))
+      .catch((err: unknown) => {
+        if ((err as Error).name !== 'AbortError') console.error(err);
       })
       .finally(() => {
-        if (!cancelled) setLoadingChain(false);
+        if (!controller.signal.aborted) setLoadingChain(false);
       });
-    return () => {
-      cancelled = true;
+    return () => controller.abort();
+  }, [viewMode, proceso.ficha.id, chainSignature]);
+
+  const singleLayout = useMemo(
+    () => computeSingleDiagramLayout(deferred),
+    // Only the fields the layout reads: editing Contexto/SIPOC does not recompute it.
+    [pasos, enlaces_salientes, enlaces_entrantes, fichaId, fichaCodigo]
+  );
+
+  const unifiedChain = useMemo(() => {
+    if (!chainData || chainData.rootId !== fichaId) return null;
+    return {
+      processes: chainData.processes.map((p) => (p.ficha.id === fichaId ? deferred : p)),
+      links: chainData.links,
     };
-  }, [
-    viewMode,
-    proceso.ficha.id,
-    proceso.enlaces_salientes.length,
-    proceso.enlaces_entrantes.length,
-    proceso.pasos,
-  ]);
+  }, [chainData, deferred, fichaId]);
 
   const layout = useMemo(() => {
-    if (viewMode === 'unified' && chainData && chainData.processes.length > 1) {
-      return computeUnifiedDiagramLayout(chainData.processes, chainData.links);
+    if (viewMode === 'unified' && unifiedChain && unifiedChain.processes.length > 1) {
+      return computeUnifiedDiagramLayout(unifiedChain.processes, unifiedChain.links);
     }
-    return computeSingleDiagramLayout(proceso);
-  }, [viewMode, chainData, proceso]);
-
-  const M = DIAGRAM_METRICS;
+    return singleLayout;
+  }, [viewMode, unifiedChain, singleLayout]);
 
   const effectiveScale = useMemo(() => {
     if (zoomMode === 'fit') {
@@ -125,30 +144,47 @@ export const DiagramPanel: React.FC<DiagramPanelProps> = ({
     return manualScale;
   }, [zoomMode, containerWidth, layout.width, manualScale]);
 
-  const baseFileName =
-    viewMode === 'unified'
-      ? `${proceso.ficha.codigo || slugifyFilename(proceso.ficha.nombre)}-unido`
-      : proceso.ficha.codigo || slugifyFilename(proceso.ficha.nombre);
+  const processBaseName = proceso.ficha.codigo || slugifyFilename(proceso.ficha.nombre);
+  const baseFileName = viewMode === 'unified' ? `${processBaseName}-unido` : processBaseName;
 
   const exportTitle =
-    viewMode === 'unified' && chainData
-      ? `Cadena unida: ${chainData.processes.map((p) => p.ficha.codigo || p.ficha.nombre).join(' → ')}`
+    viewMode === 'unified' && unifiedChain
+      ? `Cadena unida: ${unifiedChain.processes.map((p) => p.ficha.codigo || p.ficha.nombre).join(' → ')}`
       : undefined;
 
+  const closeDownloadMenu = () => downloadMenuRef.current?.removeAttribute('open');
+
   const handleDownloadSvg = () => {
-    const svg = renderExportSvgString(layout, proceso, exportTitle);
-    downloadSvgFile(svg, baseFileName);
+    closeDownloadMenu();
+    downloadSvgFile(renderExportSvgString(layout, proceso, exportTitle), baseFileName);
   };
 
   const handleDownloadPng = async () => {
+    closeDownloadMenu();
     const svg = renderExportSvgString(layout, proceso, exportTitle);
-    await downloadPng2xFile(
-      svg,
-      Math.max(layout.width, 640),
-      layout.height + M.HEADER_HEIGHT,
-      baseFileName
+    await downloadPng2xFile(svg, Math.max(layout.width, 640), layout.height + DIAGRAM_METRICS.HEADER_HEIGHT, baseFileName);
+  };
+
+  const handleDownloadJson = () => {
+    closeDownloadMenu();
+    const json = JSON.stringify(exportDiagramJson(proceso), null, 2);
+    triggerBlobDownload(new Blob([json], { type: 'application/json;charset=utf-8' }), `${processBaseName}-diagrama.json`);
+  };
+
+  const handleDownloadMermaid = () => {
+    closeDownloadMenu();
+    triggerBlobDownload(
+      new Blob([exportDiagramMermaid(proceso)], { type: 'text/plain;charset=utf-8' }),
+      `${processBaseName}-diagrama.mmd`
     );
   };
+
+  const handleStepClick = useCallback((stepId: string) => onClickStep(stepId), [onClickStep]);
+
+  const menuItemClass =
+    'block w-full text-left rounded-md px-2.5 py-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700';
+  const toolbarButtonClass =
+    'inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 cursor-pointer';
 
   return (
     <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs flex flex-col overflow-hidden">
@@ -196,7 +232,7 @@ export const DiagramPanel: React.FC<DiagramPanelProps> = ({
               type="button"
               onClick={() => {
                 setZoomMode('manual');
-                setManualScale((s) => Math.max(0.4, +(effectiveScale - 0.15).toFixed(2)));
+                setManualScale(Math.max(0.4, +(effectiveScale - 0.15).toFixed(2)));
               }}
               className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700"
               title="Alejar"
@@ -220,7 +256,7 @@ export const DiagramPanel: React.FC<DiagramPanelProps> = ({
               type="button"
               onClick={() => {
                 setZoomMode('manual');
-                setManualScale((s) => Math.min(1.6, +(effectiveScale + 0.15).toFixed(2)));
+                setManualScale(Math.min(1.6, +(effectiveScale + 0.15).toFixed(2)));
               }}
               className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700"
               title="Acercar"
@@ -231,20 +267,42 @@ export const DiagramPanel: React.FC<DiagramPanelProps> = ({
 
           <button
             type="button"
-            onClick={handleDownloadSvg}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200"
-            title="Descargar SVG vectorial (siempre en tema claro)"
+            onClick={onOpenImport}
+            className={toolbarButtonClass}
+            title="Importar pasos desde un JSON o un diagrama Mermaid"
           >
-            <Download className="w-3 h-3" /> SVG
+            <Upload className="w-3 h-3" /> Importar
           </button>
+
           <button
             type="button"
-            onClick={() => void handleDownloadPng()}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200"
-            title="Descargar PNG doble resolución (2x, tema claro)"
+            onClick={onOpenHistory}
+            className={toolbarButtonClass}
+            title="Ver versiones anteriores del diagrama y restaurarlas"
           >
-            <ImageIcon className="w-3 h-3" /> PNG
+            <History className="w-3 h-3" /> Historial
           </button>
+
+          <details ref={downloadMenuRef} className="relative">
+            <summary className={`${toolbarButtonClass} list-none [&::-webkit-details-marker]:hidden`}>
+              <Download className="w-3 h-3" /> Descargar <ChevronDown className="w-3 h-3" />
+            </summary>
+            <div className="absolute right-0 z-20 mt-1 w-56 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-1 shadow-lg">
+              <button type="button" className={menuItemClass} onClick={handleDownloadSvg}>
+                SVG vectorial <span className="text-slate-400">(tema claro)</span>
+              </button>
+              <button type="button" className={menuItemClass} onClick={() => void handleDownloadPng()}>
+                PNG 2x <span className="text-slate-400">(tema claro)</span>
+              </button>
+              <div className="my-1 border-t border-slate-100 dark:border-slate-700" />
+              <button type="button" className={menuItemClass} onClick={handleDownloadJson}>
+                JSON <span className="text-slate-400">(reimportable)</span>
+              </button>
+              <button type="button" className={menuItemClass} onClick={handleDownloadMermaid}>
+                Mermaid .mmd <span className="text-slate-400">(reimportable)</span>
+              </button>
+            </div>
+          </details>
         </div>
       </div>
 
@@ -269,432 +327,18 @@ export const DiagramPanel: React.FC<DiagramPanelProps> = ({
 
       {/* Interactive SVG Canvas */}
       <div ref={canvasRef} className="overflow-auto p-3 flex-1 min-h-[280px]">
-        {loadingChain && viewMode === 'unified' ? (
-          <div className="py-16 text-center text-xs text-slate-400">
-            Ensamblando cadena unida de procesos...
-          </div>
+        {loadingChain && viewMode === 'unified' && !unifiedChain ? (
+          <div className="py-16 text-center text-xs text-slate-400">Ensamblando cadena unida de procesos...</div>
         ) : (
-          <svg
-            width={Math.round(layout.width * effectiveScale)}
-            height={Math.round(layout.height * effectiveScale)}
-            viewBox={`0 0 ${layout.width} ${layout.height}`}
-            className="block select-none mx-auto"
-          >
-            <defs>
-              <filter id="node-shadow" x="-10%" y="-10%" width="120%" height="130%">
-                <feDropShadow dx="0" dy="1.5" stdDeviation="2" floodColor="#0f172a" floodOpacity="0.08" />
-              </filter>
-              <marker
-                id="live-arrow-normal"
-                viewBox="0 0 10 10"
-                refX="8"
-                refY="5"
-                markerWidth="6"
-                markerHeight="6"
-                orient="auto-start-reverse"
-              >
-                <path d="M 0 1 L 10 5 L 0 9 z" fill={darkMode ? '#94a3b8' : '#475569'} />
-              </marker>
-              <marker
-                id="live-arrow-si"
-                viewBox="0 0 10 10"
-                refX="8"
-                refY="5"
-                markerWidth="6"
-                markerHeight="6"
-                orient="auto-start-reverse"
-              >
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981" />
-              </marker>
-              <marker
-                id="live-arrow-no"
-                viewBox="0 0 10 10"
-                refX="8"
-                refY="5"
-                markerWidth="6"
-                markerHeight="6"
-                orient="auto-start-reverse"
-              >
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="#ef4444" />
-              </marker>
-              <marker
-                id="live-arrow-cross"
-                viewBox="0 0 10 10"
-                refX="8"
-                refY="5"
-                markerWidth="7"
-                markerHeight="7"
-                orient="auto-start-reverse"
-              >
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="#6366f1" />
-              </marker>
-            </defs>
-
-            {/* Section banners (Unified mode) */}
-            {layout.sections.map((sec) => (
-              <g
-                key={sec.processId}
-                className="cursor-pointer"
-                onClick={() => onNavigateProceso(sec.processId)}
-              >
-                <rect
-                  x={sec.x}
-                  y={6}
-                  width={sec.width}
-                  height={26}
-                  rx={6}
-                  fill={`${sec.color}1a`}
-                  stroke={sec.color}
-                  strokeWidth={1.2}
-                />
-                <text
-                  x={sec.x + 10}
-                  y={23}
-                  fontSize={11}
-                  fontWeight={700}
-                  fill={sec.color}
-                >
-                  {sec.code} · {sec.areaNombre}
-                </text>
-              </g>
-            ))}
-
-            {/* Swimlanes */}
-            {layout.lanes.map((lane) => {
-              const accent = lane.areaColor || '#4f46e5';
-              const rowBg = darkMode
-                ? lane.index % 2 === 0
-                  ? '#0f172a'
-                  : '#1e293b88'
-                : lane.index % 2 === 0
-                  ? '#f8fafc'
-                  : '#ffffff';
-              const labelBg = darkMode ? `${accent}26` : `${accent}18`;
-              const strokeCol = darkMode ? '#334155' : '#cbd5e1';
-              const labelLines = wrapText(lane.label, 15, 2);
-              const startY =
-                lane.y + lane.height / 2 - (labelLines.length - 1) * 7 + (lane.sublabel ? -4 : 3);
-
-              return (
-                <g key={`${lane.index}-${lane.label}`}>
-                  <rect
-                    x={0}
-                    y={lane.y}
-                    width={layout.width}
-                    height={lane.height}
-                    fill={rowBg}
-                    stroke={strokeCol}
-                    strokeWidth={1.2}
-                  />
-                  <rect
-                    x={0}
-                    y={lane.y}
-                    width={M.LANE_LABEL_WIDTH}
-                    height={lane.height}
-                    fill={labelBg}
-                    stroke={strokeCol}
-                    strokeWidth={1.2}
-                  />
-                  <rect x={0} y={lane.y} width={6} height={lane.height} fill={accent} />
-                  {labelLines.map((line, i) => (
-                    <text
-                      key={i}
-                      x={M.LANE_LABEL_WIDTH / 2 + 3}
-                      y={startY + i * 14}
-                      textAnchor="middle"
-                      fontSize={11.5}
-                      fontWeight={700}
-                      fill={darkMode ? '#f8fafc' : '#0f172a'}
-                    >
-                      {line}
-                    </text>
-                  ))}
-                  {lane.sublabel && (
-                    <text
-                      x={M.LANE_LABEL_WIDTH / 2 + 3}
-                      y={startY + labelLines.length * 14 + 2}
-                      textAnchor="middle"
-                      fontSize={9.5}
-                      fontWeight={700}
-                      fill={accent}
-                    >
-                      {lane.sublabel}
-                    </text>
-                  )}
-                </g>
-              );
-            })}
-
-            {/* Arrows */}
-            {layout.arrows.map((arrow) => {
-              const stroke =
-                arrow.kind === 'si'
-                  ? '#059669'
-                  : arrow.kind === 'no'
-                    ? '#dc2626'
-                    : arrow.kind === 'cross_process'
-                      ? '#4f46e5'
-                      : darkMode
-                        ? '#cbd5e1'
-                        : '#334155';
-              const marker =
-                arrow.kind === 'si'
-                  ? 'url(#live-arrow-si)'
-                  : arrow.kind === 'no'
-                    ? 'url(#live-arrow-no)'
-                    : arrow.kind === 'cross_process'
-                      ? 'url(#live-arrow-cross)'
-                      : 'url(#live-arrow-normal)';
-
-              return (
-                <g key={arrow.id}>
-                  <path
-                    d={arrow.d}
-                    fill="none"
-                    stroke={stroke}
-                    strokeWidth={arrow.kind === 'cross_process' ? 2.5 : 2.1}
-                    strokeDasharray={arrow.kind === 'cross_process' ? '5 3' : undefined}
-                    markerEnd={marker}
-                  />
-                  {arrow.label && arrow.labelX !== undefined && arrow.labelY !== undefined && (
-                    <text
-                      x={arrow.labelX}
-                      y={arrow.labelY}
-                      fontSize={10.5}
-                      fontWeight={800}
-                      fill={stroke}
-                    >
-                      {arrow.label}
-                    </text>
-                  )}
-                </g>
-              );
-            })}
-
-            {/* Nodes */}
-            {layout.nodes.map((node) => {
-              const isSelected = Boolean(
-                activeStepId && node.stepId === activeStepId && node.processId === proceso.ficha.id
-              );
-              const laneAccent = layout.lanes[node.laneIndex]?.areaColor || '#4f46e5';
-
-              if (node.kind === 'start') {
-                return (
-                  <circle
-                    key={node.id}
-                    cx={node.x}
-                    cy={node.y}
-                    r={M.CIRCLE_R}
-                    fill="#10b981"
-                    stroke="#047857"
-                    strokeWidth={2.5}
-                  />
-                );
-              }
-              if (node.kind === 'end') {
-                return (
-                  <circle
-                    key={node.id}
-                    cx={node.x}
-                    cy={node.y}
-                    r={M.CIRCLE_R}
-                    fill={darkMode ? '#7f1d1d' : '#fecaca'}
-                    stroke="#dc2626"
-                    strokeWidth={4}
-                  />
-                );
-              }
-              if (node.kind === 'tarea') {
-                const rx = node.x - M.TASK_W / 2;
-                const ry = node.y - M.TASK_H / 2;
-                const lineH = 12;
-                const baseTextY = node.y - ((node.lines.length - 1) * lineH) / 2 + 5;
-                return (
-                  <g
-                    key={node.id}
-                    className="cursor-pointer group"
-                    filter="url(#node-shadow)"
-                    onClick={() => {
-                      if (node.processId !== proceso.ficha.id) {
-                        onNavigateProceso(node.processId);
-                      } else if (node.stepId) {
-                        onClickStep(node.stepId);
-                      }
-                    }}
-                  >
-                    <title>Clic para editar paso {node.orderNumber}</title>
-                    {isSelected && (
-                      <rect
-                        x={rx - 4}
-                        y={ry - 4}
-                        width={M.TASK_W + 8}
-                        height={M.TASK_H + 8}
-                        rx={M.TASK_RX + 3}
-                        fill="none"
-                        stroke="#4f46e5"
-                        strokeWidth={3}
-                        opacity={0.65}
-                      />
-                    )}
-                    <rect
-                      x={rx}
-                      y={ry}
-                      width={M.TASK_W}
-                      height={M.TASK_H}
-                      rx={M.TASK_RX}
-                      fill={darkMode ? '#1e293b' : '#ffffff'}
-                      stroke={isSelected ? '#4f46e5' : laneAccent}
-                      strokeWidth={isSelected ? 2.4 : 1.8}
-                      className="group-hover:stroke-indigo-600 transition-colors"
-                    />
-                    {node.orderNumber !== undefined && (
-                      <text
-                        x={rx + 7}
-                        y={ry + 12}
-                        fontSize={9.5}
-                        fontWeight={800}
-                        fill={isSelected ? '#4f46e5' : laneAccent}
-                      >
-                        {node.orderNumber}
-                      </text>
-                    )}
-                    {node.automatizable && (
-                      <>
-                        <rect
-                          x={rx + M.TASK_W - 34}
-                          y={ry + 3}
-                          width={30}
-                          height={14}
-                          rx={4}
-                          fill="#2563eb"
-                        />
-                        <text
-                          x={rx + M.TASK_W - 19}
-                          y={ry + 13}
-                          textAnchor="middle"
-                          fontSize={8.5}
-                          fontWeight={800}
-                          fill="#ffffff"
-                        >
-                          auto
-                        </text>
-                      </>
-                    )}
-                    {node.lines.map((line, i) => (
-                      <text
-                        key={i}
-                        x={node.x}
-                        y={baseTextY + i * lineH}
-                        textAnchor="middle"
-                        fontSize={10.5}
-                        fontWeight={600}
-                        fill={darkMode ? '#f8fafc' : '#0f172a'}
-                      >
-                        {line}
-                      </text>
-                    ))}
-                  </g>
-                );
-              }
-              if (node.kind === 'decision') {
-                const pts = `${node.x},${node.y - M.DECISION_RY} ${node.x + M.DECISION_RX},${node.y} ${node.x},${node.y + M.DECISION_RY} ${node.x - M.DECISION_RX},${node.y}`;
-                const lineH = 11.5;
-                const baseTextY = node.y - ((node.lines.length - 1) * lineH) / 2 + 4;
-                return (
-                  <g
-                    key={node.id}
-                    className="cursor-pointer group"
-                    filter="url(#node-shadow)"
-                    onClick={() => {
-                      if (node.processId !== proceso.ficha.id) {
-                        onNavigateProceso(node.processId);
-                      } else if (node.stepId) {
-                        onClickStep(node.stepId);
-                      }
-                    }}
-                  >
-                    <title>Clic para editar decisión {node.orderNumber}</title>
-                    <polygon
-                      points={pts}
-                      fill={darkMode ? '#78350f' : '#fde68a'}
-                      stroke={isSelected ? '#4f46e5' : '#d97706'}
-                      strokeWidth={isSelected ? 2.8 : 2}
-                      className="group-hover:stroke-amber-500"
-                    />
-                    {node.orderNumber !== undefined && (
-                      <text
-                        x={node.x}
-                        y={node.y - M.DECISION_RY + 12}
-                        textAnchor="middle"
-                        fontSize={9}
-                        fontWeight={800}
-                        fill={darkMode ? '#fde68a' : '#92400e'}
-                      >
-                        {node.orderNumber}
-                      </text>
-                    )}
-                    {node.lines.map((line, i) => (
-                      <text
-                        key={i}
-                        x={node.x}
-                        y={baseTextY + i * lineH}
-                        textAnchor="middle"
-                        fontSize={9.5}
-                        fontWeight={700}
-                        fill={darkMode ? '#fef3c7' : '#78350f'}
-                      >
-                        {line}
-                      </text>
-                    ))}
-                  </g>
-                );
-              }
-              // external_link
-              const rx = node.x - M.TASK_W / 2;
-              const ry = node.y - M.TASK_H / 2;
-              const color = getAreaColor(node.linkedAreaName || '');
-              const lineH = 12;
-              const baseTextY = node.y + 4 - ((node.lines.length - 1) * lineH) / 2 + 3;
-              return (
-                <g
-                  key={node.id}
-                  className="cursor-pointer"
-                  onClick={() => {
-                    if (node.linkedProcessId) onNavigateProceso(node.linkedProcessId);
-                  }}
-                >
-                  <title>Clic para abrir el proceso enlazado</title>
-                  <rect
-                    x={rx}
-                    y={ry}
-                    width={M.TASK_W}
-                    height={M.TASK_H}
-                    rx={M.TASK_RX}
-                    fill={`${color}24`}
-                    stroke={color}
-                    strokeWidth={2.2}
-                    strokeDasharray="5 3"
-                  />
-                  <text x={rx + 7} y={ry + 12} fontSize={8.5} fontWeight={800} fill={color}>
-                    ↗ {node.linkedAreaName || 'Otra área'}
-                  </text>
-                  {node.lines.map((line, i) => (
-                    <text
-                      key={i}
-                      x={node.x}
-                      y={baseTextY + i * lineH}
-                      textAnchor="middle"
-                      fontSize={10}
-                      fontWeight={700}
-                      fill={darkMode ? '#f8fafc' : '#0f172a'}
-                    >
-                      {line}
-                    </text>
-                  ))}
-                </g>
-              );
-            })}
-          </svg>
+          <DiagramSvg
+            layout={layout}
+            darkMode={darkMode}
+            scale={effectiveScale}
+            activeStepId={activeStepId}
+            currentProcessId={proceso.ficha.id}
+            onStepClick={handleStepClick}
+            onNavigateProceso={onNavigateProceso}
+          />
         )}
       </div>
 
@@ -728,10 +372,8 @@ export const DiagramPanel: React.FC<DiagramPanelProps> = ({
             Enlace
           </span>
         </div>
-        <span className="text-[10px] text-slate-400 hidden sm:inline">
-          Clic en un nodo para editarlo
-        </span>
+        <span className="text-[10px] text-slate-400 hidden sm:inline">Clic en un nodo para editarlo</span>
       </div>
     </div>
   );
-};
+});

@@ -12,23 +12,80 @@ import {
   getCatalogos,
   getConnectedChain,
   getProcesoById,
+  guardarVersion,
   listAllEnlaces,
   listProcesos,
+  restaurarVersion,
   saveProceso,
 } from './services/procesosService.js';
+import { eliminarVersion, getVersion, listVersiones } from './services/versionesService.js';
 import {
   buildFichasCsv,
   buildPasosCsv,
   getProcesosByAreaFilter,
 } from './services/exportService.js';
-import type { ProcesoCompleto, RamaEnlace, TipoEnlace, TipoProceso } from '../shared/types.js';
+import {
+  AI_MODEL,
+  AiServiceError,
+  createAiClient,
+  generarPasos,
+  type AiClient,
+} from './services/aiService.js';
+import type {
+  EstadoIA,
+  GenerarPasosRequest,
+  ProcesoCompleto,
+  RamaEnlace,
+  TipoEnlace,
+  TipoProceso,
+} from '../shared/types.js';
 
-export function createApp(db: DatabaseSync) {
+export interface AppOptions {
+  /** Anthropic client for AI features; `null` disables them. Defaults to one built from the environment. */
+  aiClient?: AiClient | null;
+}
+
+export function createApp(db: DatabaseSync, options: AppOptions = {}) {
   const app = new Hono();
+  let aiClient: AiClient | null | undefined = options.aiClient;
+  const getAiClient = () => {
+    if (aiClient === undefined) aiClient = createAiClient();
+    return aiClient;
+  };
 
   app.use('/api/*', cors());
 
   app.get('/api/health', (c) => c.json({ ok: true }));
+
+  // --- IA ---
+  app.get('/api/ia/estado', (c) => {
+    const disponible = getAiClient() !== null;
+    const estado: EstadoIA = {
+      disponible,
+      modelo: AI_MODEL,
+      motivo: disponible ? undefined : 'Falta configurar ANTHROPIC_API_KEY en el archivo .env del proyecto.',
+    };
+    return c.json(estado);
+  });
+
+  app.post('/api/procesos/:id/ia/pasos', async (c) => {
+    const proceso = getProcesoById(db, c.req.param('id'));
+    if (!proceso) return c.json({ error: 'Proceso no encontrado' }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as Partial<GenerarPasosRequest>;
+    try {
+      const result = await generarPasos(getAiClient(), {
+        proceso,
+        catalogos: getCatalogos(db),
+        descripcion: typeof body.descripcion === 'string' ? body.descripcion : '',
+        usarPasosActuales: Boolean(body.usarPasosActuales),
+      });
+      return c.json(result);
+    } catch (err) {
+      if (err instanceof AiServiceError) return c.json({ error: err.message }, err.status);
+      console.error(err);
+      return c.json({ error: 'Error inesperado al generar los pasos.' }, 500);
+    }
+  });
 
   // --- Catálogos ---
   app.get('/api/catalogos', (c) => {
@@ -109,6 +166,44 @@ export function createApp(db: DatabaseSync) {
   app.delete('/api/procesos/:id', (c) => {
     const result = deleteProceso(db, c.req.param('id'));
     return c.json(result);
+  });
+
+  // --- Historial de pasos (versiones del diagrama) ---
+  app.get('/api/procesos/:id/versiones', (c) => {
+    const id = c.req.param('id');
+    if (!getProcesoById(db, id)) return c.json({ error: 'Proceso no encontrado' }, 404);
+    return c.json(listVersiones(db, id));
+  });
+
+  app.post('/api/procesos/:id/versiones', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { origen?: string; descripcion?: string };
+    const origen = body.origen === 'ia' || body.origen === 'importacion' ? body.origen : 'manual';
+    try {
+      const version = guardarVersion(db, c.req.param('id'), origen, body.descripcion ?? '');
+      // null: the steps are empty or identical to the latest version, nothing new to keep.
+      return c.json({ version }, version ? 201 : 200);
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 404);
+    }
+  });
+
+  app.get('/api/procesos/:id/versiones/:versionId', (c) => {
+    const version = getVersion(db, c.req.param('id'), c.req.param('versionId'));
+    if (!version) return c.json({ error: 'Versión no encontrada' }, 404);
+    return c.json(version);
+  });
+
+  app.post('/api/procesos/:id/versiones/:versionId/restaurar', (c) => {
+    try {
+      return c.json(restaurarVersion(db, c.req.param('id'), c.req.param('versionId')));
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 400);
+    }
+  });
+
+  app.delete('/api/procesos/:id/versiones/:versionId', (c) => {
+    const ok = eliminarVersion(db, c.req.param('id'), c.req.param('versionId'));
+    return ok ? c.json({ ok: true }) : c.json({ error: 'Versión no encontrada' }, 404);
   });
 
   app.get('/api/procesos/:id/cadena', (c) => {

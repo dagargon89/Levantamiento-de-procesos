@@ -273,3 +273,50 @@ export const BLOCK_DEFINITIONS: BlockDefinition[] = [
 export const TIPOS_PROCESO: TipoProceso[] = ['Estratégico', 'Sustantivo', 'De apoyo'];
 
 export const TOTAL_MEETING_MINUTES = 55;
+
+// --- Historial de pasos (versiones del diagrama) ---
+
+/** Qué provocó la instantánea: se guarda el estado ANTERIOR a ese cambio (salvo 'manual'). */
+export type OrigenVersion = 'manual' | 'auto' | 'importacion' | 'ia' | 'restauracion';
+
+export interface VersionPasos {
+  id: string;
+  proceso_id: string;
+  origen: OrigenVersion;
+  descripcion: string;
+  num_pasos: number;
+  /** ISO 8601 (UTC). */
+  creado_en: string;
+}
+
+export interface VersionPasosDetalle extends VersionPasos {
+  pasos: Paso[];
+}
+
+// --- Generación de pasos con IA ---
+
+export interface GenerarPasosRequest {
+  /** Lo que el área cuenta del proceso: notas, transcripción, viñetas… */
+  descripcion: string;
+  /** Usar los pasos ya capturados como base para corregirlos o completarlos. */
+  usarPasosActuales?: boolean;
+}
+
+export interface GenerarPasosResponse {
+  /** Diagrama en el formato JSON importable (`levantamiento-procesos/diagrama`). */
+  diagrama: {
+    formato: string;
+    version: number;
+    nombre: string;
+    pasos: Array<Record<string, unknown>>;
+  };
+  /** Supuestos que hizo la IA y preguntas para confirmar con el área. */
+  supuestos: string[];
+  modelo: string;
+}
+
+export interface EstadoIA {
+  disponible: boolean;
+  modelo: string;
+  motivo?: string;
+}

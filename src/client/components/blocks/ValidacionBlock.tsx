@@ -23,7 +23,7 @@ interface ValidacionBlockProps {
   onJumpToIssue: (block: BlockKey, stepId?: string) => void;
 }
 
-export const ValidacionBlock: React.FC<ValidacionBlockProps> = ({
+const ValidacionBlockInner: React.FC<ValidacionBlockProps> = ({
   proceso,
   issues,
   onChange,
@@ -198,3 +198,5 @@ export const ValidacionBlock: React.FC<ValidacionBlockProps> = ({
     </div>
   );
 };
+
+export const ValidacionBlock = React.memo(ValidacionBlockInner);

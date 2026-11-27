@@ -17,7 +17,7 @@ interface GestionBlockProps {
   onCreateFinanciador: (nombre: string) => Promise<SelectOption | null>;
 }
 
-export const GestionBlock: React.FC<GestionBlockProps> = ({
+const GestionBlockInner: React.FC<GestionBlockProps> = ({
   proceso,
   catalogos,
   onChange,
@@ -178,3 +178,5 @@ export const GestionBlock: React.FC<GestionBlockProps> = ({
     </div>
   );
 };
+
+export const GestionBlock = React.memo(GestionBlockInner);

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -8,7 +8,9 @@ import {
   ExternalLink,
   GripVertical,
   Link2,
+  PenLine,
   Plus,
+  Sparkles,
   Square,
   Trash2,
   X,
@@ -17,6 +19,7 @@ import {
   BLOCK_DEFINITIONS,
   type Catalogos,
   type EnlaceProceso,
+  type GenerarPasosResponse,
   type Paso,
   type ProcesoCompleto,
   type ProcesoResumen,
@@ -27,6 +30,7 @@ import { computeAreaAbbr } from '@shared/coding';
 import { getAreaColor } from '@shared/diagram';
 import { InlineCreatableSelect, type SelectOption } from '../InlineCreatableSelect';
 import { SuggestedQuestions } from '../SuggestedQuestions';
+import { PasosIAPanel } from './PasosIAPanel';
 
 interface PasosBlockProps {
   proceso: ProcesoCompleto;
@@ -59,9 +63,14 @@ interface PasosBlockProps {
   }) => Promise<void>;
   onDeleteEnlace: (id: string) => Promise<void>;
   onNavigateProceso: (id: string) => void;
+  captureMode: PasosCaptureMode;
+  onCaptureModeChange: (mode: PasosCaptureMode) => void;
+  onGeneratedSteps: (result: GenerarPasosResponse) => void;
 }
 
-export const PasosBlock: React.FC<PasosBlockProps> = ({
+export type PasosCaptureMode = 'manual' | 'ia';
+
+const PasosBlockInner: React.FC<PasosBlockProps> = ({
   proceso,
   procesos,
   catalogos,
@@ -79,6 +88,9 @@ export const PasosBlock: React.FC<PasosBlockProps> = ({
   onCreateEnlace,
   onDeleteEnlace,
   onNavigateProceso,
+  captureMode,
+  onCaptureModeChange,
+  onGeneratedSteps,
 }) => {
   const def = BLOCK_DEFINITIONS[2];
   const { pasos, enlaces_salientes } = proceso;
@@ -98,12 +110,22 @@ export const PasosBlock: React.FC<PasosBlockProps> = ({
   } | null>(null);
   const [savingLink, setSavingLink] = useState(false);
 
-  const otherProcesos = procesos.filter((p) => p.id !== proceso.ficha.id);
-  const areaOptions: SelectOption[] = catalogos.areas.map((a) => ({
-    value: a.id,
-    label: a.nombre,
-    badge: a.abreviatura,
-  }));
+  const procesoId = proceso.ficha.id;
+  const otherProcesos = useMemo(() => procesos.filter((p) => p.id !== procesoId), [procesos, procesoId]);
+  const areaOptions: SelectOption[] = useMemo(
+    () => catalogos.areas.map((a) => ({ value: a.id, label: a.nombre, badge: a.abreviatura })),
+    [catalogos.areas]
+  );
+  const linksByStepId = useMemo(() => {
+    const map = new Map<string, typeof enlaces_salientes>();
+    for (const l of enlaces_salientes) {
+      if (!l.origen_paso_id) continue;
+      const list = map.get(l.origen_paso_id);
+      if (list) list.push(l);
+      else map.set(l.origen_paso_id, [l]);
+    }
+    return map;
+  }, [enlaces_salientes]);
 
   useEffect(() => {
     const id = pendingFocusId || focusedStepId;
@@ -306,7 +328,7 @@ export const PasosBlock: React.FC<PasosBlockProps> = ({
     <div
       className="space-y-3.5"
       onKeyDown={(e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        if (captureMode === 'manual' && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
           e.preventDefault();
           addPaso(e.shiftKey ? 'decision' : 'tarea');
         }
@@ -314,11 +336,52 @@ export const PasosBlock: React.FC<PasosBlockProps> = ({
     >
       <SuggestedQuestions questions={def.questions} minutes={def.minutes} />
 
+      {/* Capture mode: manual editing or AI-assisted generation */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-0.5" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={captureMode === 'manual'}
+            onClick={() => onCaptureModeChange('manual')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              captureMode === 'manual'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <PenLine className="w-3.5 h-3.5" /> Manual
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={captureMode === 'ia'}
+            onClick={() => onCaptureModeChange('ia')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              captureMode === 'ia'
+                ? 'bg-violet-600 text-white shadow-xs'
+                : 'text-slate-500 dark:text-slate-400 hover:text-violet-700 dark:hover:text-violet-300'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" /> Con IA
+          </button>
+        </div>
+        {captureMode === 'ia' && pasos.length > 0 && (
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            El proceso tiene {pasos.length} paso(s); podrás elegir reemplazarlos o agregar los nuevos al final.
+          </span>
+        )}
+      </div>
+
+      {captureMode === 'ia' ? (
+        <PasosIAPanel proceso={proceso} onGenerated={onGeneratedSteps} />
+      ) : (
+      <>
       <div className="space-y-2.5">
         {pasos.map((paso, idx) => {
           const isEditingLink = linkEditor?.stepId === paso.id;
           const isActive = activeStepId === paso.id;
-          const stepLinks = enlaces_salientes.filter((l) => l.origen_paso_id === paso.id);
+          const stepLinks = linksByStepId.get(paso.id) ?? [];
           const roleColor = paso.tipo === 'decision' ? '#d97706' : getAreaColor(paso.rol || 'Sin rol');
 
           return (
@@ -771,6 +834,10 @@ export const PasosBlock: React.FC<PasosBlockProps> = ({
           decisión
         </span>
       </div>
+      </>
+      )}
     </div>
   );
 };
+
+export const PasosBlock = React.memo(PasosBlockInner);

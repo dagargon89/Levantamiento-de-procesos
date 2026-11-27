@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { EnlaceProceso, Paso, ProcesoCompleto } from '../../shared/types.js';
-import { getProcesoById } from './procesosService.js';
+import { prepared } from '../db/stmt.js';
+import { getProcesosByIds } from './procesosService.js';
 
 function csvEscape(val: unknown): string {
   const str = val === null || val === undefined ? '' : String(val);
@@ -167,20 +168,19 @@ export function getProcesosByAreaFilter(
 ): ProcesoCompleto[] {
   let ids: Array<{ id: string }>;
   if (areaFilter === 'all' || !areaFilter) {
-    ids = db.prepare('SELECT id FROM procesos ORDER BY codigo ASC, nombre ASC').all() as Array<{
+    ids = prepared(db, 'SELECT id FROM procesos ORDER BY codigo ASC, nombre ASC').all() as Array<{
       id: string;
     }>;
   } else if (areaFilter === 'none') {
-    ids = db
-      .prepare('SELECT id FROM procesos WHERE area_id IS NULL ORDER BY nombre ASC')
+    ids = prepared(db, 'SELECT id FROM procesos WHERE area_id IS NULL ORDER BY nombre ASC')
       .all() as Array<{ id: string }>;
   } else {
-    ids = db
-      .prepare('SELECT id FROM procesos WHERE area_id = ? ORDER BY codigo ASC, nombre ASC')
+    ids = prepared(db, 'SELECT id FROM procesos WHERE area_id = ? ORDER BY codigo ASC, nombre ASC')
       .all(areaFilter) as Array<{ id: string }>;
   }
 
-  return ids
-    .map((r) => getProcesoById(db, r.id))
-    .filter((p): p is ProcesoCompleto => p !== null);
+  return getProcesosByIds(
+    db,
+    ids.map((r) => r.id)
+  );
 }

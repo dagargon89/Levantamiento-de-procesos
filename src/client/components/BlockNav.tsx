@@ -13,7 +13,7 @@ interface BlockNavProps {
   onChangeLayoutMode: (mode: WorkspaceLayoutMode) => void;
 }
 
-export const BlockNav: React.FC<BlockNavProps> = ({
+const BlockNavInner: React.FC<BlockNavProps> = ({
   activeBlock,
   onSelect,
   completion,
@@ -158,3 +158,5 @@ export const BlockNav: React.FC<BlockNavProps> = ({
     </div>
   );
 };
+
+export const BlockNav = React.memo(BlockNavInner);

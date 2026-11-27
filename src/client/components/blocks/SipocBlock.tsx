@@ -22,7 +22,7 @@ interface SipocBlockProps {
   onNavigateProceso: (id: string) => void;
 }
 
-export const SipocBlock: React.FC<SipocBlockProps> = ({
+const SipocBlockInner: React.FC<SipocBlockProps> = ({
   proceso,
   procesos,
   onChange,
@@ -246,3 +246,5 @@ export const SipocBlock: React.FC<SipocBlockProps> = ({
     </div>
   );
 };
+
+export const SipocBlock = React.memo(SipocBlockInner);

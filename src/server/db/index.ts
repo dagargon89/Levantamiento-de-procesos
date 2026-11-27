@@ -153,5 +153,21 @@ export function initSchema(db: DatabaseSync): void {
 
     CREATE INDEX IF NOT EXISTS idx_enlaces_origen ON enlaces_proceso(origen_proceso_id);
     CREATE INDEX IF NOT EXISTS idx_enlaces_destino ON enlaces_proceso(destino_proceso_id);
+    -- Deleting a step cascades through enlaces_proceso.origen_paso_id: index it to avoid full scans.
+    CREATE INDEX IF NOT EXISTS idx_enlaces_origen_paso ON enlaces_proceso(origen_paso_id);
+    CREATE INDEX IF NOT EXISTS idx_procesos_area ON procesos(area_id);
+    CREATE INDEX IF NOT EXISTS idx_procesos_entidad ON procesos(entidad_id);
+
+    -- Historial de pasos (el diagrama): instantáneas para poder regresar a un diseño anterior.
+    CREATE TABLE IF NOT EXISTS pasos_versiones (
+      id TEXT PRIMARY KEY,
+      proceso_id TEXT NOT NULL REFERENCES procesos(id) ON DELETE CASCADE,
+      origen TEXT NOT NULL CHECK(origen IN ('manual', 'auto', 'importacion', 'ia', 'restauracion')),
+      descripcion TEXT NOT NULL DEFAULT '',
+      num_pasos INTEGER NOT NULL,
+      pasos_json TEXT NOT NULL,
+      creado_en TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_pasos_versiones_proceso ON pasos_versiones(proceso_id, creado_en);
   `);
 }

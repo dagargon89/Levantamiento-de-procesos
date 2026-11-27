@@ -1,5 +1,7 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import crypto from 'node:crypto';
+import { idList, prepared, withTransaction } from '../db/stmt.js';
+import { crearVersion, getVersion, snapshotAntesDeGuardar } from './versionesService.js';
 import {
   buildPrefix,
   cleanDisplayName,
@@ -27,7 +29,7 @@ import { isProcessValidated } from '../../shared/validation.js';
 
 export function getCatalogos(db: DatabaseSync): Catalogos {
   const entidades = (
-    db.prepare('SELECT id, nombre, abreviatura, predefinida FROM entidades ORDER BY predefinida DESC, nombre ASC').all() as Array<{
+    prepared(db, 'SELECT id, nombre, abreviatura, predefinida FROM entidades ORDER BY predefinida DESC, nombre ASC').all() as Array<{
       id: string;
       nombre: string;
       abreviatura: string;
@@ -40,12 +42,10 @@ export function getCatalogos(db: DatabaseSync): Catalogos {
     predefinida: Boolean(r.predefinida),
   }));
 
-  const areas = db
-    .prepare('SELECT id, nombre, abreviatura FROM areas ORDER BY nombre ASC')
+  const areas = prepared(db, 'SELECT id, nombre, abreviatura FROM areas ORDER BY nombre ASC')
     .all() as unknown as Area[];
 
-  const items = db
-    .prepare('SELECT id, tipo, nombre FROM catalogo_items ORDER BY nombre ASC')
+  const items = prepared(db, 'SELECT id, tipo, nombre FROM catalogo_items ORDER BY nombre ASC')
     .all() as unknown as CatalogoItem[];
 
   return {
@@ -66,8 +66,7 @@ export function createEntidadInline(
   if (!nombre) throw new Error('El nombre de la entidad es obligatorio.');
   const norm = normalizeText(nombre);
 
-  const existing = db
-    .prepare('SELECT id, nombre, abreviatura, predefinida FROM entidades WHERE nombre_norm = ?')
+  const existing = prepared(db, 'SELECT id, nombre, abreviatura, predefinida FROM entidades WHERE nombre_norm = ?')
     .get(norm) as { id: string; nombre: string; abreviatura: string; predefinida: number } | undefined;
 
   if (existing) {
@@ -87,7 +86,7 @@ export function createEntidadInline(
     .slice(0, 4);
 
   const id = `ent-${crypto.randomUUID().slice(0, 8)}`;
-  db.prepare(
+  prepared(db, 
     'INSERT INTO entidades (id, nombre, nombre_norm, abreviatura, predefinida) VALUES (?, ?, ?, ?, 0)'
   ).run(id, nombre, norm, abbr || 'ENT');
 
@@ -103,8 +102,7 @@ export function createAreaInline(
   if (!nombre) throw new Error('El nombre del área es obligatorio.');
   const norm = normalizeText(nombre);
 
-  const existing = db
-    .prepare('SELECT id, nombre, abreviatura FROM areas WHERE nombre_norm = ?')
+  const existing = prepared(db, 'SELECT id, nombre, abreviatura FROM areas WHERE nombre_norm = ?')
     .get(norm) as Area | undefined;
 
   if (existing) {
@@ -118,12 +116,11 @@ export function createAreaInline(
     .replace(/[^A-Z0-9]/g, '')
     .slice(0, 4);
 
-  const collision = db
-    .prepare('SELECT nombre FROM areas WHERE abreviatura = ?')
+  const collision = prepared(db, 'SELECT nombre FROM areas WHERE abreviatura = ?')
     .get(abbr) as { nombre: string } | undefined;
 
   const id = `area-${crypto.randomUUID().slice(0, 8)}`;
-  db.prepare('INSERT INTO areas (id, nombre, nombre_norm, abreviatura) VALUES (?, ?, ?, ?)').run(
+  prepared(db, 'INSERT INTO areas (id, nombre, nombre_norm, abreviatura) VALUES (?, ?, ?, ?)').run(
     id,
     nombre,
     norm,
@@ -145,14 +142,13 @@ export function createCatalogoItemInline(
   if (!nombre) throw new Error('El nombre es obligatorio.');
   const norm = normalizeText(nombre);
 
-  const existing = db
-    .prepare('SELECT id, tipo, nombre FROM catalogo_items WHERE tipo = ? AND nombre_norm = ?')
+  const existing = prepared(db, 'SELECT id, tipo, nombre FROM catalogo_items WHERE tipo = ? AND nombre_norm = ?')
     .get(tipo, norm) as CatalogoItem | undefined;
 
   if (existing) return existing;
 
   const id = crypto.randomUUID();
-  db.prepare('INSERT INTO catalogo_items (id, tipo, nombre, nombre_norm) VALUES (?, ?, ?, ?)').run(
+  prepared(db, 'INSERT INTO catalogo_items (id, tipo, nombre, nombre_norm) VALUES (?, ?, ?, ?)').run(
     id,
     tipo,
     nombre,
@@ -169,7 +165,7 @@ function registerCatalogSilently(
   const nombre = cleanDisplayName(rawNombre);
   if (!nombre) return;
   const norm = normalizeText(nombre);
-  db.prepare(
+  prepared(db, 
     'INSERT OR IGNORE INTO catalogo_items (id, tipo, nombre, nombre_norm) VALUES (?, ?, ?, ?)'
   ).run(crypto.randomUUID(), tipo, nombre, norm);
 }
@@ -186,10 +182,10 @@ export function allocateCode(
   if (!entidadId || !areaId) {
     return { prefijo: '', consecutivo: null, codigo: '' };
   }
-  const ent = db.prepare('SELECT abreviatura FROM entidades WHERE id = ?').get(entidadId) as
+  const ent = prepared(db, 'SELECT abreviatura FROM entidades WHERE id = ?').get(entidadId) as
     | { abreviatura: string }
     | undefined;
-  const area = db.prepare('SELECT abreviatura FROM areas WHERE id = ?').get(areaId) as
+  const area = prepared(db, 'SELECT abreviatura FROM areas WHERE id = ?').get(areaId) as
     | { abreviatura: string }
     | undefined;
 
@@ -200,12 +196,11 @@ export function allocateCode(
   const prefijo = buildPrefix(ent.abreviatura, area.abreviatura);
   if (!prefijo) return { prefijo: '', consecutivo: null, codigo: '' };
 
-  const row = db
-    .prepare('SELECT ultimo_consecutivo FROM prefijo_contadores WHERE prefijo = ?')
+  const row = prepared(db, 'SELECT ultimo_consecutivo FROM prefijo_contadores WHERE prefijo = ?')
     .get(prefijo) as { ultimo_consecutivo: number } | undefined;
 
   const nextNum = (row?.ultimo_consecutivo ?? 0) + 1;
-  db.prepare(
+  prepared(db, 
     `INSERT INTO prefijo_contadores (prefijo, ultimo_consecutivo) VALUES (?, ?)
      ON CONFLICT(prefijo) DO UPDATE SET ultimo_consecutivo = excluded.ultimo_consecutivo`
   ).run(prefijo, nextNum);
@@ -218,8 +213,7 @@ export function allocateCode(
 }
 
 export function listProcesos(db: DatabaseSync): ProcesoResumen[] {
-  const rows = db
-    .prepare(`
+  const rows = prepared(db, `
       SELECT
         p.id,
         p.codigo,
@@ -266,7 +260,7 @@ export function listProcesos(db: DatabaseSync): ProcesoResumen[] {
   }));
 }
 
-function hydrateEnlaces(db: DatabaseSync, whereSql: string, param?: string): EnlaceProceso[] {
+function hydrateEnlaces(db: DatabaseSync, whereSql: string, ...params: SQLInputValue[]): EnlaceProceso[] {
   const sql = `
     SELECT
       l.id,
@@ -296,8 +290,7 @@ function hydrateEnlaces(db: DatabaseSync, whereSql: string, param?: string): Enl
     ${whereSql}
     ORDER BY l.creado_en ASC
   `;
-  const stmt = db.prepare(sql);
-  const rows = (param !== undefined ? stmt.all(param) : stmt.all()) as Array<Record<string, unknown>>;
+  const rows = prepared(db, sql).all(...params) as Array<Record<string, unknown>>;
   return rows.map((r) => ({
     id: String(r.id),
     origen_proceso_id: String(r.origen_proceso_id),
@@ -319,9 +312,29 @@ function hydrateEnlaces(db: DatabaseSync, whereSql: string, param?: string): Enl
   }));
 }
 
-export function getProcesoById(db: DatabaseSync, id: string): ProcesoCompleto | null {
-  const row = db
-    .prepare(`
+const IN_IDS = 'IN (SELECT value FROM json_each(?))';
+
+function groupByProceso<T>(rows: Array<Record<string, unknown>>, map: (r: Record<string, unknown>) => T): Map<string, T[]> {
+  const grouped = new Map<string, T[]>();
+  for (const r of rows) {
+    const key = String(r.proceso_id);
+    const list = grouped.get(key);
+    if (list) list.push(map(r));
+    else grouped.set(key, [map(r)]);
+  }
+  return grouped;
+}
+
+/**
+ * Loads several complete processes with a fixed number of queries (no N+1),
+ * returned in the order of `ids`. Missing ids are skipped.
+ */
+export function getProcesosByIds(db: DatabaseSync, ids: readonly string[]): ProcesoCompleto[] {
+  if (ids.length === 0) return [];
+  const list = idList(ids);
+  const idSet = new Set(ids);
+
+  const rows = prepared(db, `
       SELECT
         p.*,
         COALESCE(e.nombre, '') AS entidad_nombre,
@@ -331,55 +344,102 @@ export function getProcesoById(db: DatabaseSync, id: string): ProcesoCompleto | 
       FROM procesos p
       LEFT JOIN entidades e ON e.id = p.entidad_id
       LEFT JOIN areas a ON a.id = p.area_id
-      WHERE p.id = ?
-    `)
-    .get(id) as Record<string, unknown> | undefined;
+      WHERE p.id ${IN_IDS}
+    `).all(list) as Array<Record<string, unknown>>;
+  if (rows.length === 0) return [];
 
-  if (!row) return null;
+  const pasosBy = groupByProceso(
+    prepared(db, `SELECT * FROM pasos WHERE proceso_id ${IN_IDS} ORDER BY proceso_id, orden ASC`).all(list) as Array<
+      Record<string, unknown>
+    >,
+    (s): Paso => ({
+      id: String(s.id),
+      orden: Number(s.orden),
+      tipo: s.tipo as 'tarea' | 'decision',
+      actividad: String(s.actividad ?? ''),
+      rol: String(s.rol ?? ''),
+      herramienta: String(s.herramienta ?? ''),
+      evidencia: String(s.evidencia ?? ''),
+      automatizable: Boolean(s.automatizable),
+      siguiente: String(s.siguiente ?? 'next'),
+      si_paso_id: String(s.si_paso_id ?? ''),
+      no_paso_id: String(s.no_paso_id ?? ''),
+    })
+  );
 
-  const pasos = (
-    db
-      .prepare('SELECT * FROM pasos WHERE proceso_id = ? ORDER BY orden ASC')
-      .all(id) as Array<Record<string, unknown>>
-  ).map((s) => ({
-    id: String(s.id),
-    orden: Number(s.orden),
-    tipo: s.tipo as 'tarea' | 'decision',
-    actividad: String(s.actividad ?? ''),
-    rol: String(s.rol ?? ''),
-    herramienta: String(s.herramienta ?? ''),
-    evidencia: String(s.evidencia ?? ''),
-    automatizable: Boolean(s.automatizable),
-    siguiente: String(s.siguiente ?? 'next'),
-    si_paso_id: String(s.si_paso_id ?? ''),
-    no_paso_id: String(s.no_paso_id ?? ''),
-  }));
+  const excepcionesBy = groupByProceso(
+    prepared(db, `SELECT * FROM excepciones WHERE proceso_id ${IN_IDS} ORDER BY proceso_id, orden ASC`).all(
+      list
+    ) as Array<Record<string, unknown>>,
+    (ex): Excepcion => ({
+      id: String(ex.id),
+      orden: Number(ex.orden),
+      situacion: String(ex.situacion ?? ''),
+      accion: String(ex.accion ?? ''),
+      rol_decide: String(ex.rol_decide ?? ''),
+    })
+  );
 
-  const excepciones = (
-    db
-      .prepare('SELECT * FROM excepciones WHERE proceso_id = ? ORDER BY orden ASC')
-      .all(id) as Array<Record<string, unknown>>
-  ).map((ex) => ({
-    id: String(ex.id),
-    orden: Number(ex.orden),
-    situacion: String(ex.situacion ?? ''),
-    accion: String(ex.accion ?? ''),
-    rol_decide: String(ex.rol_decide ?? ''),
-  }));
-
-  const entRedRows = db
-    .prepare(`
-      SELECT pe.entidad_id, e.nombre
+  const entRedBy = groupByProceso(
+    prepared(db, `
+      SELECT pe.proceso_id, pe.entidad_id, e.nombre
       FROM proceso_entidades_red pe
       JOIN entidades e ON e.id = pe.entidad_id
-      WHERE pe.proceso_id = ?
+      WHERE pe.proceso_id ${IN_IDS}
       ORDER BY e.nombre ASC
-    `)
-    .all(id) as Array<{ entidad_id: string; nombre: string }>;
+    `).all(list) as Array<Record<string, unknown>>,
+    (r) => ({ entidad_id: String(r.entidad_id), nombre: String(r.nombre) })
+  );
 
-  const enlaces_salientes = hydrateEnlaces(db, 'WHERE l.origen_proceso_id = ?', id);
-  const enlaces_entrantes = hydrateEnlaces(db, 'WHERE l.destino_proceso_id = ?', id);
+  const salientesBy = new Map<string, EnlaceProceso[]>();
+  const entrantesBy = new Map<string, EnlaceProceso[]>();
+  const links = hydrateEnlaces(
+    db,
+    `WHERE l.origen_proceso_id ${IN_IDS} OR l.destino_proceso_id ${IN_IDS}`,
+    list,
+    list
+  );
+  const push = (map: Map<string, EnlaceProceso[]>, key: string, link: EnlaceProceso) => {
+    const list = map.get(key);
+    if (list) list.push(link);
+    else map.set(key, [link]);
+  };
+  for (const l of links) {
+    if (idSet.has(l.origen_proceso_id)) push(salientesBy, l.origen_proceso_id, l);
+    if (idSet.has(l.destino_proceso_id)) push(entrantesBy, l.destino_proceso_id, l);
+  }
 
+  const rowById = new Map(rows.map((r) => [String(r.id), r]));
+  const result: ProcesoCompleto[] = [];
+  for (const id of ids) {
+    const row = rowById.get(id);
+    if (!row) continue;
+    result.push(
+      mapProcesoRow(
+        row,
+        pasosBy.get(id) ?? [],
+        excepcionesBy.get(id) ?? [],
+        entRedBy.get(id) ?? [],
+        salientesBy.get(id) ?? [],
+        entrantesBy.get(id) ?? []
+      )
+    );
+  }
+  return result;
+}
+
+export function getProcesoById(db: DatabaseSync, id: string): ProcesoCompleto | null {
+  return getProcesosByIds(db, [id])[0] ?? null;
+}
+
+function mapProcesoRow(
+  row: Record<string, unknown>,
+  pasos: Paso[],
+  excepciones: Excepcion[],
+  entRedRows: Array<{ entidad_id: string; nombre: string }>,
+  enlaces_salientes: EnlaceProceso[],
+  enlaces_entrantes: EnlaceProceso[]
+): ProcesoCompleto {
   return {
     ficha: {
       id: String(row.id),
@@ -435,7 +495,7 @@ export function getProcesoById(db: DatabaseSync, id: string): ProcesoCompleto | 
   };
 }
 
-export function createProceso(
+function createProcesoImpl(
   db: DatabaseSync,
   opts?: {
     nombre?: string;
@@ -454,7 +514,7 @@ export function createProceso(
   const tipo: TipoProceso = opts?.tipo ?? 'Sustantivo';
   const nombre = cleanDisplayName(opts?.nombre ?? '');
 
-  db.prepare(`
+  prepared(db, `
     INSERT INTO procesos (
       id, codigo, codigo_congelado, prefijo, consecutivo, estado, es_ejemplo,
       nombre, entidad_id, area_id, tipo
@@ -472,7 +532,7 @@ export function createProceso(
   );
 
   if (opts?.withInitialStep !== false && estado !== 'borrador') {
-    db.prepare(
+    prepared(db, 
       `INSERT INTO pasos (id, proceso_id, orden, tipo, actividad, rol, siguiente)
        VALUES (?, ?, 1, 'tarea', '', '', 'next')`
     ).run(`paso-${crypto.randomUUID().slice(0, 8)}`, id);
@@ -481,13 +541,12 @@ export function createProceso(
   return getProcesoById(db, id)!;
 }
 
-export function saveProceso(
+function saveProcesoImpl(
   db: DatabaseSync,
   id: string,
   payload: ProcesoCompleto
 ): ProcesoCompleto {
-  const existing = db
-    .prepare('SELECT id, codigo, codigo_congelado, prefijo, consecutivo, entidad_id, area_id FROM procesos WHERE id = ?')
+  const existing = prepared(db, 'SELECT id, codigo, codigo_congelado, prefijo, consecutivo, entidad_id, area_id FROM procesos WHERE id = ?')
     .get(id) as
     | {
         id: string;
@@ -521,10 +580,10 @@ export function saveProceso(
       prefijo = '';
       consecutivo = null;
     } else if (entidadChanged || areaChanged || !existing.codigo) {
-      const ent = db.prepare('SELECT abreviatura FROM entidades WHERE id = ?').get(ficha.entidad_id) as
+      const ent = prepared(db, 'SELECT abreviatura FROM entidades WHERE id = ?').get(ficha.entidad_id) as
         | { abreviatura: string }
         | undefined;
-      const area = db.prepare('SELECT abreviatura FROM areas WHERE id = ?').get(ficha.area_id) as
+      const area = prepared(db, 'SELECT abreviatura FROM areas WHERE id = ?').get(ficha.area_id) as
         | { abreviatura: string }
         | undefined;
       const newPrefix = ent && area ? buildPrefix(ent.abreviatura, area.abreviatura) : '';
@@ -551,9 +610,9 @@ export function saveProceso(
     estado = 'borrador';
   }
 
-  db.exec('BEGIN');
-  try {
-    db.prepare(`
+  // Writes (and the code allocation above) run inside the transaction opened by saveProceso().
+  {
+    prepared(db, `
       UPDATE procesos SET
         codigo = ?,
         codigo_congelado = ?,
@@ -620,17 +679,44 @@ export function saveProceso(
     );
 
     // Sync proceso_entidades_red
-    db.prepare('DELETE FROM proceso_entidades_red WHERE proceso_id = ?').run(id);
-    const insRed = db.prepare(
+    prepared(db, 'DELETE FROM proceso_entidades_red WHERE proceso_id = ?').run(id);
+    const insRed = prepared(db, 
       'INSERT OR IGNORE INTO proceso_entidades_red (proceso_id, entidad_id) VALUES (?, ?)'
     );
     for (const entId of campos_gestion.entidades_red ?? []) {
       insRed.run(id, entId);
     }
 
+    // Steps exactly as they will be stored.
+    const pasosNormalizados: Paso[] = pasos.map((p, idx) => ({
+      id: p.id,
+      orden: idx + 1,
+      tipo: p.tipo,
+      actividad: p.actividad,
+      rol: cleanDisplayName(p.rol),
+      herramienta: p.tipo === 'tarea' ? cleanDisplayName(p.herramienta) : '',
+      evidencia: p.tipo === 'tarea' ? p.evidencia.trim() : '',
+      automatizable: p.tipo === 'tarea' && p.automatizable,
+      siguiente: p.tipo === 'tarea' ? p.siguiente || 'next' : 'next',
+      si_paso_id: p.tipo === 'decision' ? p.si_paso_id || '' : '',
+      no_paso_id: p.tipo === 'decision' ? p.no_paso_id || '' : '',
+    }));
+
+    // Step ids are global: never let a save take over another process's steps.
+    const foreign = prepared(
+      db,
+      `SELECT id FROM pasos WHERE id ${IN_IDS} AND proceso_id <> ? LIMIT 1`
+    ).get(idList(pasos.map((p) => p.id)), id);
+    if (foreign) {
+      throw new Error('Hay pasos con identificadores que pertenecen a otro proceso; vuelve a importarlos.');
+    }
+
+    // Keep the previous design in the history before overwriting it.
+    snapshotAntesDeGuardar(db, id, pasosNormalizados);
+
     // Sync pasos without breaking foreign keys on enlaces_proceso for surviving steps
     const existingStepIds = new Set(
-      (db.prepare('SELECT id FROM pasos WHERE proceso_id = ?').all(id) as Array<{ id: string }>).map(
+      (prepared(db, 'SELECT id FROM pasos WHERE proceso_id = ?').all(id) as Array<{ id: string }>).map(
         (r) => r.id
       )
     );
@@ -638,11 +724,11 @@ export function saveProceso(
 
     for (const oldId of existingStepIds) {
       if (!incomingStepIds.has(oldId)) {
-        db.prepare('DELETE FROM pasos WHERE id = ?').run(oldId);
+        prepared(db, 'DELETE FROM pasos WHERE id = ?').run(oldId);
       }
     }
 
-    const upsertPaso = db.prepare(`
+    const upsertPaso = prepared(db, `
       INSERT INTO pasos (
         id, proceso_id, orden, tipo, actividad, rol, herramienta, evidencia,
         automatizable, siguiente, si_paso_id, no_paso_id
@@ -660,28 +746,28 @@ export function saveProceso(
         no_paso_id = excluded.no_paso_id
     `);
 
-    pasos.forEach((p: Paso, idx: number) => {
+    pasosNormalizados.forEach((p) => {
       upsertPaso.run(
         p.id,
         id,
-        idx + 1,
+        p.orden,
         p.tipo,
         p.actividad,
-        cleanDisplayName(p.rol),
-        p.tipo === 'tarea' ? cleanDisplayName(p.herramienta) : '',
-        p.tipo === 'tarea' ? p.evidencia.trim() : '',
-        p.tipo === 'tarea' && p.automatizable ? 1 : 0,
-        p.tipo === 'tarea' ? p.siguiente || 'next' : 'next',
-        p.tipo === 'decision' ? p.si_paso_id || '' : '',
-        p.tipo === 'decision' ? p.no_paso_id || '' : ''
+        p.rol,
+        p.herramienta,
+        p.evidencia,
+        p.automatizable ? 1 : 0,
+        p.siguiente,
+        p.si_paso_id,
+        p.no_paso_id
       );
       if (p.rol) registerCatalogSilently(db, 'rol', p.rol);
       if (p.tipo === 'tarea' && p.herramienta) registerCatalogSilently(db, 'herramienta', p.herramienta);
     });
 
     // Sync excepciones
-    db.prepare('DELETE FROM excepciones WHERE proceso_id = ?').run(id);
-    const insExc = db.prepare(
+    prepared(db, 'DELETE FROM excepciones WHERE proceso_id = ?').run(id);
+    const insExc = prepared(db, 
       'INSERT INTO excepciones (id, proceso_id, orden, situacion, accion, rol_decide) VALUES (?, ?, ?, ?, ?, ?)'
     );
     excepciones.forEach((ex: Excepcion, idx: number) => {
@@ -700,21 +786,15 @@ export function saveProceso(
     if (ficha.dueno_rol) registerCatalogSilently(db, 'rol', ficha.dueno_rol);
     if (ficha.suplente_rol) registerCatalogSilently(db, 'rol', ficha.suplente_rol);
     if (campos_gestion.financiador) registerCatalogSilently(db, 'financiador', campos_gestion.financiador);
-
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
   }
 
   return getProcesoById(db, id)!;
 }
 
-export function deleteProceso(db: DatabaseSync, id: string): { nextProcesoId: string } {
-  db.prepare('DELETE FROM procesos WHERE id = ?').run(id);
+function deleteProcesoImpl(db: DatabaseSync, id: string): { nextProcesoId: string } {
+  prepared(db, 'DELETE FROM procesos WHERE id = ?').run(id);
 
-  const remaining = db
-    .prepare('SELECT id FROM procesos ORDER BY actualizado_en DESC LIMIT 1')
+  const remaining = prepared(db, 'SELECT id FROM procesos ORDER BY actualizado_en DESC LIMIT 1')
     .get() as { id: string } | undefined;
 
   if (remaining) {
@@ -730,7 +810,7 @@ export function listAllEnlaces(db: DatabaseSync): EnlaceProceso[] {
   return hydrateEnlaces(db, '');
 }
 
-export function createEnlace(
+function createEnlaceImpl(
   db: DatabaseSync,
   input: {
     origen_proceso_id: string;
@@ -749,13 +829,13 @@ export function createEnlace(
 
   // If linking from a specific step + branch, replace any existing link on that exact step + branch
   if (input.origen_paso_id) {
-    db.prepare(
+    prepared(db, 
       'DELETE FROM enlaces_proceso WHERE origen_proceso_id = ? AND origen_paso_id = ? AND rama = ?'
     ).run(input.origen_proceso_id, input.origen_paso_id, rama);
   }
 
   const id = `link-${crypto.randomUUID().slice(0, 8)}`;
-  db.prepare(`
+  prepared(db, `
     INSERT INTO enlaces_proceso (
       id, origen_proceso_id, origen_paso_id, rama, destino_proceso_id, tipo_enlace, nota
     ) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -772,35 +852,34 @@ export function createEnlace(
   // Also update the step's target to 'enlace' so the diagram routes to it immediately
   if (input.origen_paso_id) {
     if (rama === 'default') {
-      db.prepare("UPDATE pasos SET siguiente = 'enlace' WHERE id = ?").run(input.origen_paso_id);
+      prepared(db, "UPDATE pasos SET siguiente = 'enlace' WHERE id = ?").run(input.origen_paso_id);
     } else if (rama === 'si') {
-      db.prepare("UPDATE pasos SET si_paso_id = 'enlace' WHERE id = ?").run(input.origen_paso_id);
+      prepared(db, "UPDATE pasos SET si_paso_id = 'enlace' WHERE id = ?").run(input.origen_paso_id);
     } else if (rama === 'no') {
-      db.prepare("UPDATE pasos SET no_paso_id = 'enlace' WHERE id = ?").run(input.origen_paso_id);
+      prepared(db, "UPDATE pasos SET no_paso_id = 'enlace' WHERE id = ?").run(input.origen_paso_id);
     }
   }
 
   return hydrateEnlaces(db, 'WHERE l.id = ?', id)[0];
 }
 
-export function deleteEnlace(db: DatabaseSync, id: string): void {
-  const existing = db
-    .prepare('SELECT origen_paso_id, rama FROM enlaces_proceso WHERE id = ?')
+function deleteEnlaceImpl(db: DatabaseSync, id: string): void {
+  const existing = prepared(db, 'SELECT origen_paso_id, rama FROM enlaces_proceso WHERE id = ?')
     .get(id) as { origen_paso_id: string | null; rama: RamaEnlace } | undefined;
 
-  db.prepare('DELETE FROM enlaces_proceso WHERE id = ?').run(id);
+  prepared(db, 'DELETE FROM enlaces_proceso WHERE id = ?').run(id);
 
   if (existing?.origen_paso_id) {
     if (existing.rama === 'default') {
-      db.prepare("UPDATE pasos SET siguiente = 'next' WHERE id = ? AND siguiente = 'enlace'").run(
+      prepared(db, "UPDATE pasos SET siguiente = 'next' WHERE id = ? AND siguiente = 'enlace'").run(
         existing.origen_paso_id
       );
     } else if (existing.rama === 'si') {
-      db.prepare("UPDATE pasos SET si_paso_id = '' WHERE id = ? AND si_paso_id = 'enlace'").run(
+      prepared(db, "UPDATE pasos SET si_paso_id = '' WHERE id = ? AND si_paso_id = 'enlace'").run(
         existing.origen_paso_id
       );
     } else if (existing.rama === 'no') {
-      db.prepare("UPDATE pasos SET no_paso_id = '' WHERE id = ? AND no_paso_id = 'enlace'").run(
+      prepared(db, "UPDATE pasos SET no_paso_id = '' WHERE id = ? AND no_paso_id = 'enlace'").run(
         existing.origen_paso_id
       );
     }
@@ -814,45 +893,98 @@ export function getConnectedChain(
   db: DatabaseSync,
   rootProcesoId: string
 ): { processes: ProcesoCompleto[]; links: EnlaceProceso[] } {
-  const allLinks = listAllEnlaces(db);
+  // Walk the graph on bare ids (cheap), then hydrate only what is in the chain.
+  const edges = prepared(
+    db,
+    'SELECT origen_proceso_id AS o, destino_proceso_id AS d FROM enlaces_proceso ORDER BY creado_en ASC'
+  ).all() as Array<{ o: string; d: string }>;
+  const incoming = new Map<string, string[]>();
+  const outgoing = new Map<string, string[]>();
+  for (const { o, d } of edges) {
+    if (!incoming.has(d)) incoming.set(d, []);
+    incoming.get(d)!.push(o);
+    if (!outgoing.has(o)) outgoing.set(o, []);
+    outgoing.get(o)!.push(d);
+  }
+
   const visited = new Set<string>([rootProcesoId]);
+  const walk = (neighbors: Map<string, string[]>, onVisit: (id: string) => void) => {
+    const queue = [rootProcesoId];
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      for (const next of neighbors.get(curr) ?? []) {
+        if (visited.has(next)) continue;
+        visited.add(next);
+        onVisit(next);
+        queue.push(next);
+      }
+    }
+  };
 
-  // Walk upstream (incoming) first
+  // Upstream (incoming) first, then downstream (outgoing).
   const upstreamOrder: string[] = [];
-  const upQueue = [rootProcesoId];
-  while (upQueue.length > 0) {
-    const curr = upQueue.shift()!;
-    for (const l of allLinks) {
-      if (l.destino_proceso_id === curr && !visited.has(l.origen_proceso_id)) {
-        visited.add(l.origen_proceso_id);
-        upstreamOrder.unshift(l.origen_proceso_id);
-        upQueue.push(l.origen_proceso_id);
-      }
-    }
-  }
-
-  // Walk downstream (outgoing)
+  walk(incoming, (id) => upstreamOrder.unshift(id));
   const downstreamOrder: string[] = [];
-  const downQueue = [rootProcesoId];
-  while (downQueue.length > 0) {
-    const curr = downQueue.shift()!;
-    for (const l of allLinks) {
-      if (l.origen_proceso_id === curr && !visited.has(l.destino_proceso_id)) {
-        visited.add(l.destino_proceso_id);
-        downstreamOrder.push(l.destino_proceso_id);
-        downQueue.push(l.destino_proceso_id);
-      }
-    }
-  }
+  walk(outgoing, (id) => downstreamOrder.push(id));
 
   const orderedIds = [...upstreamOrder, rootProcesoId, ...downstreamOrder];
-  const processes = orderedIds
-    .map((pid) => getProcesoById(db, pid))
-    .filter((p): p is ProcesoCompleto => p !== null);
+  const processes = getProcesosByIds(db, orderedIds);
 
-  const relevantLinks = allLinks.filter(
-    (l) => visited.has(l.origen_proceso_id) && visited.has(l.destino_proceso_id)
+  const list = idList(orderedIds);
+  const relevantLinks = hydrateEnlaces(
+    db,
+    `WHERE l.origen_proceso_id ${IN_IDS} AND l.destino_proceso_id ${IN_IDS}`,
+    list,
+    list
   );
 
   return { processes, links: relevantLinks };
 }
+
+/**
+ * Restores the steps of a stored version. The current steps are saved as a version
+ * first, so a restore can itself be undone. Links to other processes that no longer
+ * exist are turned back into plain transitions.
+ */
+function restaurarVersionImpl(db: DatabaseSync, procesoId: string, versionId: string): ProcesoCompleto {
+  const version = getVersion(db, procesoId, versionId);
+  if (!version) throw new Error('Versión no encontrada');
+  const current = getProcesoById(db, procesoId);
+  if (!current) throw new Error('Proceso no encontrado');
+
+  crearVersion(db, procesoId, 'restauracion', 'Antes de restaurar una versión anterior', current.pasos);
+
+  const hasLink = (pasoId: string, rama: RamaEnlace) =>
+    current.enlaces_salientes.some((l) => l.origen_paso_id === pasoId && l.rama === rama);
+  const pasos = version.pasos.map((p) => ({
+    ...p,
+    siguiente: p.siguiente === 'enlace' && !hasLink(p.id, 'default') ? 'next' : p.siguiente,
+    si_paso_id: p.si_paso_id === 'enlace' && !hasLink(p.id, 'si') ? '' : p.si_paso_id,
+    no_paso_id: p.no_paso_id === 'enlace' && !hasLink(p.id, 'no') ? '' : p.no_paso_id,
+  }));
+  return saveProcesoImpl(db, procesoId, { ...current, pasos });
+}
+
+/** Saves the current steps as a named version (manual checkpoint or before a bulk change). */
+function guardarVersionImpl(
+  db: DatabaseSync,
+  procesoId: string,
+  origen: 'manual' | 'importacion' | 'ia',
+  descripcion: string
+) {
+  if (!getProcesoById(db, procesoId)) throw new Error('Proceso no encontrado');
+  return crearVersion(db, procesoId, origen, descripcion);
+}
+
+// --- Write operations: each one runs atomically (nested calls join the outer transaction).
+function transactional<A extends [DatabaseSync, ...unknown[]], R>(fn: (...args: A) => R): (...args: A) => R {
+  return (...args: A): R => withTransaction(args[0], () => fn(...args));
+}
+
+export const createProceso = transactional(createProcesoImpl);
+export const saveProceso = transactional(saveProcesoImpl);
+export const deleteProceso = transactional(deleteProcesoImpl);
+export const createEnlace = transactional(createEnlaceImpl);
+export const deleteEnlace = transactional(deleteEnlaceImpl);
+export const restaurarVersion = transactional(restaurarVersionImpl);
+export const guardarVersion = transactional(guardarVersionImpl);

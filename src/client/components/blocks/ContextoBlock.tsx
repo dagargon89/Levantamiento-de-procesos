@@ -21,7 +21,7 @@ interface ContextoBlockProps {
   onCreateRol: (nombre: string) => Promise<SelectOption | null>;
 }
 
-export const ContextoBlock: React.FC<ContextoBlockProps> = ({
+const ContextoBlockInner: React.FC<ContextoBlockProps> = ({
   proceso,
   catalogos,
   roleOptions,
@@ -266,3 +266,5 @@ export const ContextoBlock: React.FC<ContextoBlockProps> = ({
     </div>
   );
 };
+
+export const ContextoBlock = React.memo(ContextoBlockInner);

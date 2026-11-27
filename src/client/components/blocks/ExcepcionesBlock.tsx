@@ -11,7 +11,7 @@ interface ExcepcionesBlockProps {
   onCreateRol: (nombre: string) => Promise<SelectOption | null>;
 }
 
-export const ExcepcionesBlock: React.FC<ExcepcionesBlockProps> = ({
+const ExcepcionesBlockInner: React.FC<ExcepcionesBlockProps> = ({
   proceso,
   roleOptions,
   onChange,
@@ -129,3 +129,5 @@ export const ExcepcionesBlock: React.FC<ExcepcionesBlockProps> = ({
     </div>
   );
 };
+
+export const ExcepcionesBlock = React.memo(ExcepcionesBlockInner);

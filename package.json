@@ -3,9 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.5"
+  },
   "scripts": {
-    "dev": "concurrently -k -n api,web -c cyan,green \"tsx watch src/server/index.ts\" \"vite\"",
-    "dev:api": "tsx watch src/server/index.ts",
+    "dev": "concurrently -k -n api,web -c cyan,green \"tsx watch --include .env src/server/index.ts\" \"vite\"",
+    "dev:api": "tsx watch --include .env src/server/index.ts",
     "dev:web": "vite",
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node dist/server/server/index.js",
@@ -13,6 +16,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "@hono/node-server": "^1.14.1",
     "hono": "^4.7.6",
     "lucide-react": "^0.475.0",

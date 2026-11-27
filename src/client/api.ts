@@ -4,11 +4,16 @@ import type {
   Catalogos,
   EnlaceProceso,
   Entidad,
+  EstadoIA,
+  GenerarPasosRequest,
+  GenerarPasosResponse,
   ProcesoCompleto,
   ProcesoResumen,
   RamaEnlace,
   TipoEnlace,
   TipoProceso,
+  VersionPasos,
+  VersionPasosDetalle,
 } from '@shared/types';
 import { slugifyFilename } from '@shared/coding';
 
@@ -62,23 +67,52 @@ export const api = {
       body: JSON.stringify(body ?? {}),
     }),
 
-  saveProceso: (id: string, proceso: ProcesoCompleto) =>
-    apiJson<ProcesoCompleto>(`/api/procesos/${id}`, {
+  saveProceso: (id: string, proceso: ProcesoCompleto) => {
+    // Links are managed through /api/enlaces and ignored by this endpoint: don't send them.
+    const { enlaces_salientes: _out, enlaces_entrantes: _in, ...payload } = proceso;
+    return apiJson<ProcesoCompleto>(`/api/procesos/${id}`, {
       method: 'PUT',
-      body: JSON.stringify(proceso),
-    }),
+      body: JSON.stringify(payload),
+    });
+  },
 
   deleteProceso: (id: string) =>
     apiJson<{ nextProcesoId: string }>(`/api/procesos/${id}`, {
       method: 'DELETE',
     }),
 
-  getCadena: (id: string) =>
-    apiJson<{ processes: ProcesoCompleto[]; links: EnlaceProceso[] }>(
-      `/api/procesos/${id}/cadena`
-    ),
+  getCadena: (id: string, signal?: AbortSignal) =>
+    apiJson<{ processes: ProcesoCompleto[]; links: EnlaceProceso[] }>(`/api/procesos/${id}/cadena`, {
+      signal,
+    }),
 
   listEnlaces: () => apiJson<EnlaceProceso[]>('/api/enlaces'),
+
+  listVersiones: (procesoId: string) => apiJson<VersionPasos[]>(`/api/procesos/${procesoId}/versiones`),
+
+  getVersion: (procesoId: string, versionId: string) =>
+    apiJson<VersionPasosDetalle>(`/api/procesos/${procesoId}/versiones/${versionId}`),
+
+  guardarVersion: (procesoId: string, body: { origen: 'manual' | 'importacion' | 'ia'; descripcion?: string }) =>
+    apiJson<{ version: VersionPasos | null }>(`/api/procesos/${procesoId}/versiones`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  restaurarVersion: (procesoId: string, versionId: string) =>
+    apiJson<ProcesoCompleto>(`/api/procesos/${procesoId}/versiones/${versionId}/restaurar`, { method: 'POST' }),
+
+  eliminarVersion: (procesoId: string, versionId: string) =>
+    apiJson<{ ok: boolean }>(`/api/procesos/${procesoId}/versiones/${versionId}`, { method: 'DELETE' }),
+
+  getEstadoIA: () => apiJson<EstadoIA>('/api/ia/estado'),
+
+  generarPasosIA: (procesoId: string, body: GenerarPasosRequest, signal?: AbortSignal) =>
+    apiJson<GenerarPasosResponse>(`/api/procesos/${procesoId}/ia/pasos`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal,
+    }),
 
   createEnlace: (body: {
     origen_proceso_id: string;
