@@ -70,7 +70,7 @@ describe('La API está cerrada para quien no tenga sesión', () => {
   });
 });
 
-describe('Administradora', () => {
+describe('Administrador', () => {
   it('entra con su contraseña, usa la app y puede borrar', async () => {
     const app = conContrasena();
     const login = await entrar(app, CONTRASENA);
@@ -150,7 +150,7 @@ describe('Producción sin APP_PASSWORD: nadie entra (falla cerrado)', () => {
 });
 
 describe('Desarrollo local sin contraseña', () => {
-  it('no hay compuerta y cualquiera cuenta como administradora', async () => {
+  it('no hay compuerta y cualquiera cuenta como administrador', async () => {
     const app = setup();
     expect((await app.request('/api/procesos')).status).toBe(200);
     expect(await sesion(app)).toMatchObject({ rol: 'admin' });

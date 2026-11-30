@@ -339,7 +339,7 @@ export interface ConflictoGuardado {
 
 export type RolSesion = 'admin' | 'usuario' | 'pendiente' | 'rechazado' | 'sin_acceso';
 
-/** Quién es esta persona para el servidor. `configurada` es false si el servidor no tiene contraseña de administradora. */
+/** Quién es esta persona para el servidor. `configurada` es false si el servidor no tiene contraseña de administrador. */
 export interface SesionInfo {
   rol: RolSesion;
   nombre?: string;

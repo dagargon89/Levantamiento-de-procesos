@@ -106,7 +106,7 @@ export const AccesosModal: React.FC<AccesosModalProps> = ({ panel, onPanel, onCe
       aria-modal="true"
       aria-labelledby="accesos-titulo"
     >
-      <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl">
+      <div className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-3.5">
           <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-300">
             <QrCode className="w-4 h-4" />

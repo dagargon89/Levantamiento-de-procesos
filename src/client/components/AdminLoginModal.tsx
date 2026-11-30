@@ -7,7 +7,7 @@ interface AdminLoginModalProps {
   onCerrar: () => void;
 }
 
-/** Entrada de la administradora: es la única que puede borrar procesos. */
+/** Entrada del administrador: es la única que puede borrar procesos. */
 export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({ onEntrar, onCerrar }) => {
   const [contrasena, setContrasena] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -37,17 +37,17 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({ onEntrar, onCe
     >
       <form
         onSubmit={enviar}
-        className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+        className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto"
       >
         <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 px-5 py-3.5 text-emerald-700 dark:text-emerald-300">
           <ShieldCheck className="w-4 h-4" />
           <h2 id="admin-titulo" className="text-sm font-bold">
-            Entrar como administradora
+            Entrar como administrador
           </h2>
         </div>
         <div className="p-5 space-y-3 text-sm">
           <p className="text-slate-600 dark:text-slate-300">
-            Solo la administradora puede borrar procesos. Para todo lo demás no necesitas contraseña.
+            Solo el administrador puede borrar procesos. Para todo lo demás no necesitas contraseña.
           </p>
           <input
             type="password"
@@ -56,7 +56,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({ onEntrar, onCe
             value={contrasena}
             onChange={(e) => setContrasena(e.target.value)}
             placeholder="Contraseña"
-            aria-label="Contraseña de administradora"
+            aria-label="Contraseña de administrador"
             className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
           />
           {error && (

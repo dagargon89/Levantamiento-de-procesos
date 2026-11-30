@@ -175,7 +175,7 @@ export function initSchema(db: DatabaseSync): void {
     );
     CREATE INDEX IF NOT EXISTS idx_pasos_versiones_proceso ON pasos_versiones(proceso_id, creado_en);
 
-    -- Acceso por invitación: cada dispositivo que pide entrar queda aquí hasta que la administradora decide.
+    -- Acceso por invitación: cada dispositivo que pide entrar queda aquí hasta que el administrador decide.
     CREATE TABLE IF NOT EXISTS accesos (
       id TEXT PRIMARY KEY,
       nombre TEXT NOT NULL,

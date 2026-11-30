@@ -14,9 +14,11 @@ seedDatabase(db);
 const admin = resolveAdminFromEnv();
 const app = createApp(db, { admin });
 if (admin.tipo === 'nadie') {
-  console.warn('APP_PASSWORD no está definido: nadie podrá entrar como administradora ni borrar procesos.');
+  console.warn('APP_PASSWORD no está definido: nadie podrá entrar a la app (ni como administrador).');
 } else if (admin.tipo === 'contrasena') {
-  console.log('Acceso abierto. Solo la administradora (con contraseña) puede borrar procesos.');
+  console.log('Acceso por invitación: el administrador (con contraseña) aprueba a cada persona y es el único que puede borrar procesos.');
+} else {
+  console.log('Modo de desarrollo sin APP_PASSWORD: no se pide acceso y cualquiera cuenta como administrador.');
 }
 
 // Serve built frontend in production if dist/client exists

@@ -8,6 +8,25 @@
   }
 }
 
+/* Pantallas táctiles: los botones pequeños ganan área de toque (alrededor de 4 px) sin cambiar cómo se ven.
+   Va en la capa base para que las utilidades de Tailwind (absolute, fixed...) sigan mandando. */
+@layer base {
+  @media (pointer: coarse) {
+    button,
+    [role='button'],
+    summary {
+      position: relative;
+    }
+    button::after,
+    [role='button']::after,
+    summary::after {
+      content: '';
+      position: absolute;
+      inset: -4px;
+    }
+  }
+}
+
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 8px;

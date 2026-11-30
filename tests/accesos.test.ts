@@ -10,7 +10,7 @@ const CONTRASENA = 's3creta-larga';
 const HORA = 3600 * 1000;
 const DIA = 24 * HORA;
 
-/** Un servidor con reloj controlable y helpers para actuar como administradora o como empleada. */
+/** Un servidor con reloj controlable y helpers para actuar como administrador o como empleado. */
 function mundo() {
   let ahora = Date.parse('2026-12-01T12:00:00Z');
   const db = createDatabase(':memory:');
@@ -39,7 +39,7 @@ function mundo() {
       const res = await pedir('/api/admin/invitacion', w.admin, { method: 'POST', body: JSON.stringify(horas ? { horas } : {}) });
       return (await res.json()) as { token: string; creado_en: string; expira_en: string };
     },
-    /** Una empleada escanea el QR y pide entrar. Devuelve su cookie (la guarda su navegador). */
+    /** Un empleado escanea el QR y pide entrar. Devuelve su cookie (la guarda su navegador). */
     async solicitar(token: string, nombre: string, ip = '198.51.100.1', cookie?: string) {
       const res = await pedir('/api/acceso/solicitar', cookie, {
         method: 'POST',
@@ -55,7 +55,7 @@ function mundo() {
       return (await (await pedir('/api/sesion', cookie)).json()) as SesionInfo;
     },
     decidir: (accion: 'aprobar' | 'rechazar' | 'revocar', id: string) => pedir(`/api/admin/accesos/${id}/${accion}`, w.admin, { method: 'POST' }),
-    /** Flujo completo: solicita y la administradora aprueba. */
+    /** Flujo completo: solicita y el administrador aprueba. */
     async conAcceso(token: string, nombre: string, ip?: string) {
       const { cookie } = await w.solicitar(token, nombre, ip);
       const { pendientes } = await w.panel();
@@ -75,7 +75,7 @@ describe('Invitación (QR)', () => {
     expect(((await res.json()) as { codigo: string }).codigo).toBe('invitacion_invalida');
   });
 
-  it('solo la administradora puede abrir, ver o cerrar la invitación', async () => {
+  it('solo el administrador puede abrir, ver o cerrar la invitación', async () => {
     const w = mundo();
     expect((await w.pedir('/api/admin/invitacion', undefined, { method: 'POST', body: '{}' })).status).toBe(401);
     await w.entrarAdmin();
@@ -83,7 +83,7 @@ describe('Invitación (QR)', () => {
     expect(inv.token.length).toBeGreaterThanOrEqual(20);
     expect((await w.panel()).invitacion?.token).toBe(inv.token);
 
-    // Una empleada aprobada tampoco puede.
+    // Un empleado aprobado tampoco puede.
     const { cookie } = await w.conAcceso(inv.token, 'Ana');
     expect((await w.pedir('/api/admin/invitacion', cookie, { method: 'POST', body: '{}' })).status).toBe(403);
     expect((await w.pedir('/api/admin/accesos', cookie)).status).toBe(403);
@@ -204,7 +204,7 @@ describe('Aprobar, rechazar y revocar', () => {
     expect(borrar.status).toBe(403);
     expect((await w.pedir(`/api/procesos/${creado.ficha.id}`, cookie)).status).toBe(200);
 
-    // Y la administradora sí.
+    // Y el administrador sí.
     expect((await w.pedir(`/api/procesos/${creado.ficha.id}`, w.admin, { method: 'DELETE' })).status).toBe(200);
   });
 
@@ -327,7 +327,7 @@ describe('Seguridad', () => {
     expect((await w.solicitar(token, 'La 101', '10.9.9.9')).res.status).toBe(429);
   });
 
-  it('la administradora sigue entrando aunque esté en medio de la cola de otras personas', async () => {
+  it('el administrador sigue entrando aunque esté en medio de la cola de otras personas', async () => {
     const w = mundo();
     await w.entrarAdmin();
     const { token } = await w.invitar();

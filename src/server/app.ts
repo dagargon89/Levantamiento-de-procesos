@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import type { DatabaseSync } from 'node:sqlite';
-import { registrarRutasAdmin, soloAdministradora, type AdminConfig } from './auth.js';
+import { registrarRutasAdmin, soloAdministrador, type AdminConfig } from './auth.js';
 import { compuertaApi, registrarRutasAcceso, resolverSesion } from './accesos.js';
 import {
   createAreaInline,
@@ -48,7 +48,7 @@ export interface AppOptions {
   /** Anthropic client for AI features; `null` disables them. Defaults to one built from the environment. */
   aiClient?: AiClient | null;
   /**
-   * Quién puede hacer acciones de administradora (borrar procesos). Omitido = cualquiera (desarrollo y pruebas).
+   * Quién puede hacer acciones de administrador (borrar procesos). Omitido = cualquiera (desarrollo y pruebas).
    * El resto de la app es abierta: no se pide contraseña para consultar, crear ni editar.
    */
   admin?: AdminConfig;
@@ -68,7 +68,7 @@ export function createApp(db: DatabaseSync, options: AppOptions = {}) {
 
   app.use('/api/*', cors());
 
-  // Desde aquí, toda la API exige ser administradora o empleado aprobado (salvo las rutas públicas).
+  // Desde aquí, toda la API exige ser administrador o empleado aprobado (salvo las rutas públicas).
   app.use('/api/*', compuertaApi(db, admin, ahora));
 
   app.get('/api/health', (c) => c.json({ ok: true }));
@@ -192,8 +192,8 @@ export function createApp(db: DatabaseSync, options: AppOptions = {}) {
     }
   });
 
-  // Solo la administradora puede borrar procesos.
-  app.delete('/api/procesos/:id', soloAdministradora(admin, ahora), (c) => {
+  // Solo el administrador puede borrar procesos.
+  app.delete('/api/procesos/:id', soloAdministrador(admin, ahora), (c) => {
     const result = deleteProceso(db, c.req.param('id'));
     return c.json(result);
   });

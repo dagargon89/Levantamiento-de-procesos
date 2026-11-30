@@ -27,7 +27,7 @@ const Tarjeta: React.FC<{ icono: React.ReactNode; titulo: string; children: Reac
   </div>
 );
 
-/** Todo lo que se ve antes de entrar: pedir acceso con el QR, esperar aprobación o entrar como administradora. */
+/** Todo lo que se ve antes de entrar: pedir acceso con el QR, esperar aprobación o entrar como administrador. */
 export const PantallaAcceso: React.FC<PantallaAccesoProps> = ({ sesion, onCambio }) => {
   const token = new URLSearchParams(window.location.search).get('acceso') ?? '';
   const [verAdmin, setVerAdmin] = useState(false);
@@ -44,7 +44,7 @@ export const PantallaAcceso: React.FC<PantallaAccesoProps> = ({ sesion, onCambio
     return (
       <Tarjeta icono={<Lock className="w-5 h-5" />} titulo="Acceso no configurado">
         <p className="text-slate-600 dark:text-slate-300">
-          El servidor no tiene definida la contraseña de la administradora, así que por ahora nadie puede entrar.
+          El servidor no tiene definida la contraseña del administrador, así que por ahora nadie puede entrar.
         </p>
       </Tarjeta>
     );
@@ -54,7 +54,7 @@ export const PantallaAcceso: React.FC<PantallaAccesoProps> = ({ sesion, onCambio
     return (
       <Tarjeta icono={<Clock className="w-5 h-5" />} titulo="Esperando aprobación">
         <p className="text-slate-600 dark:text-slate-300">
-          Hola, <span className="font-semibold">{sesion.nombre}</span>. La administradora recibió tu solicitud. Esta pantalla se abrirá sola
+          Hola, <span className="font-semibold">{sesion.nombre}</span>. El administrador recibió tu solicitud. Esta pantalla se abrirá sola
           cuando te apruebe.
         </p>
         <div className="flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400" role="status">
@@ -67,7 +67,7 @@ export const PantallaAcceso: React.FC<PantallaAccesoProps> = ({ sesion, onCambio
   if (sesion.rol === 'rechazado' && !reintentar) {
     return (
       <Tarjeta icono={<XCircle className="w-5 h-5" />} titulo="Solicitud no aprobada">
-        <p className="text-slate-600 dark:text-slate-300">La administradora no aprobó tu solicitud. Si crees que es un error, habla con ella.</p>
+        <p className="text-slate-600 dark:text-slate-300">El administrador no aprobó tu solicitud. Si crees que es un error, habla con él.</p>
         {token && (
           <button type="button" onClick={() => setReintentar(true)} className="w-full rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800">
             Volver a pedir acceso
@@ -86,10 +86,10 @@ export const PantallaAcceso: React.FC<PantallaAccesoProps> = ({ sesion, onCambio
       ) : (
         <Tarjeta icono={<QrCode className="w-5 h-5" />} titulo="Acceso con invitación">
           <p className="text-slate-600 dark:text-slate-300">
-            Esta aplicación es privada. Escanea el código QR que te comparta la administradora para pedir acceso.
+            Esta aplicación es privada. Escanea el código QR que te comparta el administrador para pedir acceso.
           </p>
-          <button type="button" onClick={() => setVerAdmin(true)} className="w-full text-center text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline">
-            Soy la administradora
+          <button type="button" onClick={() => setVerAdmin(true)} className="w-full py-2 text-center text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline">
+            Soy el administrador
           </button>
         </Tarjeta>
       )}
@@ -122,7 +122,7 @@ const FormularioSolicitud: React.FC<{ token: string; onListo: () => void; onAdmi
     <Tarjeta icono={<QrCode className="w-5 h-5" />} titulo="Pedir acceso">
       <form onSubmit={enviar} className="space-y-3">
         <p className="text-slate-600 dark:text-slate-300">
-          Escribe tu nombre. La administradora lo verá y aprobará tu acceso; no necesitas cuenta ni contraseña.
+          Escribe tu nombre. El administrador lo verá y aprobará tu acceso; no necesitas cuenta ni contraseña.
         </p>
         <input
           type="text"
@@ -148,8 +148,8 @@ const FormularioSolicitud: React.FC<{ token: string; onListo: () => void; onAdmi
           Pedir acceso
         </button>
       </form>
-      <button type="button" onClick={onAdmin} className="w-full text-center text-xs font-medium text-slate-500 hover:underline">
-        Soy la administradora
+      <button type="button" onClick={onAdmin} className="w-full py-2 text-center text-xs font-medium text-slate-500 hover:underline">
+        Soy el administrador
       </button>
     </Tarjeta>
   );
@@ -177,7 +177,7 @@ const FormularioAdmin: React.FC<{ onEntro: () => void; onVolver: () => void }> =
   };
 
   return (
-    <Tarjeta icono={<ShieldCheck className="w-5 h-5" />} titulo="Entrar como administradora">
+    <Tarjeta icono={<ShieldCheck className="w-5 h-5" />} titulo="Entrar como administrador">
       <form onSubmit={enviar} className="space-y-3">
         <input
           type="password"
@@ -186,7 +186,7 @@ const FormularioAdmin: React.FC<{ onEntro: () => void; onVolver: () => void }> =
           value={contrasena}
           onChange={(e) => setContrasena(e.target.value)}
           placeholder="Contraseña"
-          aria-label="Contraseña de administradora"
+          aria-label="Contraseña de administrador"
           className={campo}
         />
         {error && (
@@ -203,7 +203,7 @@ const FormularioAdmin: React.FC<{ onEntro: () => void; onVolver: () => void }> =
           Entrar
         </button>
       </form>
-      <button type="button" onClick={onVolver} className="w-full text-center text-xs font-medium text-slate-500 hover:underline">
+      <button type="button" onClick={onVolver} className="w-full py-2 text-center text-xs font-medium text-slate-500 hover:underline">
         Volver
       </button>
     </Tarjeta>

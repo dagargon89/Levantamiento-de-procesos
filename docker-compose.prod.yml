@@ -2,7 +2,7 @@
 # hPanel > VPS > Docker Manager; después se actualiza solo (ver README, sección Despliegue).
 #
 # Variables (se definen en el servidor, NUNCA en este archivo):
-#   APP_PASSWORD       contraseña de la administradora (invita por QR, aprueba accesos y borra procesos).
+#   APP_PASSWORD       contraseña del administrador (invita por QR, aprueba accesos y borra procesos).
 #                      Sin ella nadie puede entrar. APP_USER ya no se usa.
 #   ANTHROPIC_API_KEY  opcional; habilita la generación de pasos con IA.
 name: levantamiento-procesos

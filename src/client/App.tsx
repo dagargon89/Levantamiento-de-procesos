@@ -149,9 +149,9 @@ function hasNewCatalogNames(proc: ProcesoCompleto, cats: Catalogos): boolean {
 }
 
 export interface AppProps {
-  /** Quién es esta persona según el servidor: administradora o empleada con acceso aprobado. */
+  /** Quién es esta persona según el servidor: administrador o empleado con acceso aprobado. */
   sesion: { rol: 'admin' | 'usuario'; nombre: string };
-  /** Pide volver a consultar la sesión (después de entrar o salir como administradora). */
+  /** Pide volver a consultar la sesión (después de entrar o salir como administrador). */
   onSesionCambio: () => void;
 }
 
@@ -194,8 +194,8 @@ export const App: React.FC<AppProps> = ({ sesion, onSesionCambio }) => {
   const [resolviendoConflicto, setResolviendoConflicto] = useState(false);
   const conflictoRef = useRef(false);
 
-  // --- Quién captura (sin cuentas) y administradora ---
-  // Quien entró con aprobación usa el nombre que dio al pedir acceso; la administradora usa el que guarde en este navegador.
+  // --- Quién captura (sin cuentas) y administrador ---
+  // Quien entró con aprobación usa el nombre que dio al pedir acceso; el administrador usa el que guarde en este navegador.
   const [nombreUsuario, setNombreUsuario] = useState(() => (sesion.rol === 'usuario' ? sesion.nombre : leerNombreGuardado()));
   const nombreRef = useRef(nombreUsuario);
   nombreRef.current = nombreUsuario;
@@ -264,7 +264,7 @@ export const App: React.FC<AppProps> = ({ sesion, onSesionCambio }) => {
     })();
   }, [refreshMetadata, loadProceso]);
 
-  // La administradora ve en vivo las solicitudes de acceso: se consultan cada pocos segundos.
+  // El administrador ve en vivo las solicitudes de acceso: se consultan cada pocos segundos.
   useEffect(() => {
     if (!esAdmin) return;
     let vigente = true;
@@ -510,7 +510,7 @@ export const App: React.FC<AppProps> = ({ sesion, onSesionCambio }) => {
       setActiveStepId(null);
       showToast('Proceso eliminado');
     } catch (err) {
-      // Lo más probable: la sesión de administradora venció. El proceso sigue intacto.
+      // Lo más probable: la sesión de administrador venció. El proceso sigue intacto.
       console.error(err);
       dirtyRef.current = teniaCambios;
       showToast(err instanceof Error ? err.message : 'No se pudo eliminar el proceso.');
@@ -518,7 +518,7 @@ export const App: React.FC<AppProps> = ({ sesion, onSesionCambio }) => {
     }
   }, [refreshMetadata, loadProceso, showToast, onSesionCambio]);
 
-  // --- Administradora ---
+  // --- Administrador ---
   const handleAdminClick = useCallback(async () => {
     if (esAdmin) {
       try {
@@ -1126,7 +1126,7 @@ export const App: React.FC<AppProps> = ({ sesion, onSesionCambio }) => {
 
       {deleteConfirmOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-3.5">
               <div className="flex items-center gap-2 text-red-600 dark:text-red-400">
                 <Trash2 className="w-4 h-4" />

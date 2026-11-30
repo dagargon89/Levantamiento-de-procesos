@@ -29,12 +29,12 @@ interface TopBarProps {
   totalEnlaces: number;
   saveStatus: 'idle' | 'saving' | 'saved' | 'error' | 'conflict';
   darkMode: boolean;
-  /** Solo la administradora ve el botón de borrar. */
+  /** Solo el administrador ve el botón de borrar. */
   esAdmin: boolean;
   nombreUsuario: string;
   /** Quien entró con aprobación no cambia su nombre: es el que dio al pedir acceso. */
   nombreEditable: boolean;
-  /** Solicitudes de acceso en espera (solo se muestran a la administradora). */
+  /** Solicitudes de acceso en espera (solo se muestran al administrador). */
   pendientesAcceso: number;
   onAbrirAccesos: () => void;
   onAdminClick: () => void;
@@ -128,7 +128,7 @@ const TopBarInner: React.FC<TopBarProps> = ({
       <div className="h-1 w-full bg-gradient-to-r from-indigo-600 via-violet-600 to-emerald-500" />
       <div className="max-w-[1680px] mx-auto px-4 py-2 flex flex-wrap items-center justify-between gap-2.5">
         {/* Left: Rich Searchable Process Switcher */}
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1 sm:min-w-[19rem]">
           <div ref={switcherRef} className="relative min-w-0 max-w-[460px] w-full sm:w-auto">
             <button
               type="button"
@@ -192,7 +192,7 @@ const TopBarInner: React.FC<TopBarProps> = ({
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <span className="font-mono text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
+                              <span className="shrink-0 whitespace-nowrap font-mono text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
                                 {p.codigo || 'SIN-COD'}
                               </span>
                               <span className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
@@ -366,19 +366,21 @@ const TopBarInner: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={onCambiarNombre}
-              className="hidden md:inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 px-2.5 py-1.5 text-xs font-medium transition-colors max-w-[11rem]"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 px-2.5 py-1.5 text-xs font-medium transition-colors max-w-[8rem] xl:max-w-[11rem]"
               title="Tu nombre: queda como autor de los procesos que crees. Clic para cambiarlo."
+              aria-label={`Tu nombre: ${nombreUsuario || 'sin nombre'}. Clic para cambiarlo.`}
             >
               <UserRound className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{nombreUsuario || 'Poner mi nombre'}</span>
+              <span className="hidden sm:inline truncate">{nombreUsuario || 'Poner mi nombre'}</span>
             </button>
           ) : (
             <div
-              className="hidden md:inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 px-2.5 py-1.5 text-xs font-medium max-w-[11rem]"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 px-2.5 py-1.5 text-xs font-medium max-w-[8rem] xl:max-w-[11rem]"
               title="Entraste con este nombre"
+              aria-label={`Entraste con el nombre ${nombreUsuario}`}
             >
               <UserRound className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{nombreUsuario}</span>
+              <span className="hidden sm:inline truncate">{nombreUsuario}</span>
             </div>
           )}
 
@@ -388,6 +390,7 @@ const TopBarInner: React.FC<TopBarProps> = ({
               onClick={onAbrirAccesos}
               className="relative inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 dark:border-indigo-900 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 px-2.5 py-1.5 text-xs font-medium transition-colors"
               title="Invitación por QR y solicitudes de acceso"
+              aria-label="Acceso: invitación por QR y solicitudes"
             >
               <QrCode className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Acceso</span>
@@ -421,7 +424,7 @@ const TopBarInner: React.FC<TopBarProps> = ({
                 ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
                 : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400'
             }`}
-            title={esAdmin ? 'Administradora: clic para salir' : 'Entrar como administradora (para borrar procesos)'}
+            title={esAdmin ? 'Administrador: clic para salir' : 'Entrar como administrador (para borrar procesos)'}
           >
             {esAdmin ? <ShieldCheck className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
           </button>

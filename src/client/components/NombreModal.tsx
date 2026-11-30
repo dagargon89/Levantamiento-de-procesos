@@ -28,7 +28,7 @@ export const NombreModal: React.FC<NombreModalProps> = ({ inicial, onGuardar, on
     >
       <form
         onSubmit={enviar}
-        className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+        className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto"
       >
         <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 px-5 py-3.5 text-indigo-700 dark:text-indigo-300">
           <UserRound className="w-4 h-4" />

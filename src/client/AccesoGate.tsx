@@ -6,7 +6,7 @@ import { PantallaAcceso } from './components/PantallaAcceso';
 
 /**
  * Decide si se muestra la app o la pantalla de acceso, según la sesión que reconoce el servidor
- * (administradora, empleada aprobada, en espera o sin acceso).
+ * (administrador, empleado aprobado, en espera o sin acceso).
  */
 export const AccesoGate: React.FC = () => {
   const [sesion, setSesion] = useState<SesionInfo | null>(null);

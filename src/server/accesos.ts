@@ -2,16 +2,16 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
 import type { DatabaseSync } from 'node:sqlite';
-import { esAdministradora, safeEqual, soloAdministradora, type AdminConfig } from './auth.js';
+import { esAdministrador, safeEqual, soloAdministrador, type AdminConfig } from './auth.js';
 import { limpiarNombrePersona } from './services/procesosService.js';
 import type { AccesoResumen, InvitacionActiva, PanelAccesos, SesionInfo } from '../shared/types.js';
 
 /**
  * Acceso por invitación con aprobación:
- *  1. La administradora entra con su contraseña y abre una invitación (código que vence) que comparte como QR.
+ *  1. El administrador entra con su contraseña y abre una invitación (código que vence) que comparte como QR.
  *  2. Quien escanea escribe su nombre y queda en espera.
- *  3. La administradora aprueba o rechaza. Al aprobar, ese mismo dispositivo ya puede usar la app.
- * Sin una sesión aprobada (o la de administradora) no se entrega ningún dato de la API.
+ *  3. El administrador aprueba o rechaza. Al aprobar, ese mismo dispositivo ya puede usar la app.
+ * Sin una sesión aprobada (o la de administrador) no se entrega ningún dato de la API.
  */
 
 export const COOKIE_ACCESO = 'acceso';
@@ -22,7 +22,7 @@ const MAX_PENDIENTES = 100;
 const SOLICITUDES_POR_HORA_Y_IP = 10;
 const HORAS_VALIDAS = [2, 8, 24];
 
-const MENSAJE_SIN_ACCESO = 'Necesitas que la administradora apruebe tu acceso.';
+const MENSAJE_SIN_ACCESO = 'Necesitas que el administrador apruebe tu acceso.';
 
 export type Sesion =
   | { rol: 'admin' }
@@ -47,7 +47,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const hash = (secreto: string) => createHash('sha256').update(secreto).digest('hex');
 const ipDe = (c: Context) => c.req.header('x-real-ip') || c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'desconocida';
 
-/** "Chrome en Android": lo justo para distinguir dispositivos en la lista de la administradora. */
+/** "Chrome en Android": lo justo para distinguir dispositivos en la lista del administrador. */
 export function resumirDispositivo(userAgent: string | undefined): string {
   const ua = userAgent ?? '';
   const so = /Android/i.test(ua)
@@ -135,9 +135,9 @@ function filaDeCookie(db: DatabaseSync, c: Context): FilaAcceso | null {
   return fila;
 }
 
-/** Quién hace la petición: administradora, empleado aprobado, alguien en espera o nadie. */
+/** Quién hace la petición: administrador, empleado aprobado, alguien en espera o nadie. */
 export function resolverSesion(db: DatabaseSync, config: AdminConfig, c: Context, ahora: number): Sesion {
-  if (esAdministradora(config, c, ahora)) return { rol: 'admin' };
+  if (esAdministrador(config, c, ahora)) return { rol: 'admin' };
   if (config.tipo === 'nadie') return { rol: 'sin_acceso' };
   const fila = filaDeCookie(db, c);
   if (!fila) return { rol: 'sin_acceso' };
@@ -155,10 +155,10 @@ export function resolverSesion(db: DatabaseSync, config: AdminConfig, c: Context
 // Compuerta y rutas
 // ---------------------------------------------------------------------------------------------
 
-/** Rutas que no piden sesión: lo necesario para que alguien pueda pedir acceso o entrar como administradora. */
+/** Rutas que no piden sesión: lo necesario para que alguien pueda pedir acceso o entrar como administrador. */
 const RUTAS_PUBLICAS = new Set(['/api/health', '/api/sesion', '/api/admin/entrar', '/api/admin/salir', '/api/acceso/solicitar']);
 
-/** Cierra toda la API a quien no sea administradora o empleado aprobado. */
+/** Cierra toda la API a quien no sea administrador o empleado aprobado. */
 export function compuertaApi(db: DatabaseSync, config: AdminConfig, ahora: Ahora): MiddlewareHandler {
   return async (c, next) => {
     if (config.tipo === 'todos' || RUTAS_PUBLICAS.has(c.req.path)) return next();
@@ -170,7 +170,7 @@ export function compuertaApi(db: DatabaseSync, config: AdminConfig, ahora: Ahora
 
 export function registrarRutasAcceso(app: Hono, db: DatabaseSync, config: AdminConfig, ahora: Ahora = Date.now) {
   const solicitudesPorIp = new Map<string, { n: number; hasta: number }>();
-  const soloAdmin = soloAdministradora(config, ahora);
+  const soloAdmin = soloAdministrador(config, ahora);
 
   app.get('/api/sesion', (c) => {
     const s = resolverSesion(db, config, c, ahora());
@@ -199,7 +199,7 @@ export function registrarRutasAcceso(app: Hono, db: DatabaseSync, config: AdminC
     const invitacion = invitacionVigente(db, t);
     const token = typeof body.token === 'string' ? body.token : '';
     if (!invitacion || !token || !safeEqual(token, invitacion.token)) {
-      return c.json({ error: 'Este código venció o no es válido. Pide uno nuevo a la administradora.', codigo: 'invitacion_invalida' }, 403);
+      return c.json({ error: 'Este código venció o no es válido. Pide uno nuevo al administrador.', codigo: 'invitacion_invalida' }, 403);
     }
     const nombre = limpiarNombrePersona(body.nombre);
     if (nombre.length < 2) return c.json({ error: 'Escribe tu nombre.' }, 400);
@@ -214,7 +214,7 @@ export function registrarRutasAcceso(app: Hono, db: DatabaseSync, config: AdminC
     limpiar(db, t);
     const { n } = db.prepare("SELECT COUNT(*) AS n FROM accesos WHERE estado = 'pendiente'").get() as { n: number };
     if (n >= MAX_PENDIENTES) {
-      return c.json({ error: 'Hay demasiadas solicitudes en espera. Avisa a la administradora.' }, 429);
+      return c.json({ error: 'Hay demasiadas solicitudes en espera. Avisa al administrador.' }, 429);
     }
 
     const id = `acc-${randomUUID().slice(0, 12)}`;
@@ -233,7 +233,7 @@ export function registrarRutasAcceso(app: Hono, db: DatabaseSync, config: AdminC
     return c.json({ estado: 'pendiente' });
   });
 
-  // --- Solo administradora ---
+  // --- Solo administrador ---
   app.get('/api/admin/accesos', soloAdmin, (c) => c.json(panel(db, ahora())));
 
   app.post('/api/admin/invitacion', soloAdmin, async (c) => {

@@ -35,7 +35,7 @@ export const ConflictoModal: React.FC<ConflictoModalProps> = ({
       aria-labelledby="conflicto-titulo"
       aria-describedby="conflicto-descripcion"
     >
-      <div className="w-full max-w-lg rounded-2xl border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-lg rounded-2xl border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 shadow-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <div className="flex items-center gap-2 border-b border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 px-5 py-3.5 text-amber-800 dark:text-amber-300">
           <AlertTriangle className="w-4 h-4" />
           <h2 id="conflicto-titulo" className="text-sm font-bold">
