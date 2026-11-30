@@ -21,8 +21,9 @@ import {
   type TipoEnlace,
 } from '@shared/types';
 import { computeBlockCompletion, validateProceso } from '@shared/validation';
-import { api } from './api';
+import { api, ConflictoGuardadoError } from './api';
 import { TopBar } from './components/TopBar';
+import { ConflictoModal } from './components/ConflictoModal';
 import { BlockNav, type WorkspaceLayoutMode } from './components/BlockNav';
 import { DiagramPanel } from './components/DiagramPanel';
 import { ContextoBlock } from './components/blocks/ContextoBlock';
@@ -76,6 +77,7 @@ function mergeServerFields(curr: ProcesoCompleto | null, saved: ProcesoCompleto)
   const f = curr.ficha;
   const s = saved.ficha;
   const fichaSame =
+    f.revision === s.revision &&
     f.codigo === s.codigo &&
     f.prefijo === s.prefijo &&
     f.consecutivo === s.consecutivo &&
@@ -93,6 +95,7 @@ function mergeServerFields(curr: ProcesoCompleto | null, saved: ProcesoCompleto)
       : {
           ...f,
           codigo: s.codigo,
+          revision: s.revision,
           prefijo: s.prefijo,
           consecutivo: s.consecutivo,
           codigo_congelado: s.codigo_congelado,
@@ -144,7 +147,7 @@ export const App: React.FC = () => {
   const [focusedStepId, setFocusedStepId] = useState<string | null>(null);
   const [activeStepId, setActiveStepId] = useState<string | null>(null);
   const [forcedDiagramMode, setForcedDiagramMode] = useState<'single' | 'unified' | null>(null);
-  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error' | 'conflict'>('idle');
   const [layoutMode, setLayoutMode] = useState<WorkspaceLayoutMode>('split');
   const [macroMapOpen, setMacroMapOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -156,6 +159,10 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
+  /** Versión que otra persona guardó mientras editábamos; mientras exista no se guarda nada. */
+  const [conflicto, setConflicto] = useState<ProcesoCompleto | null>(null);
+  const [resolviendoConflicto, setResolviendoConflicto] = useState(false);
+  const conflictoRef = useRef(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dirtyRef = useRef(false);
   /** Incremented on every local edit; a save only clears `dirty` if no edit happened meanwhile. */
@@ -195,6 +202,8 @@ export const App: React.FC = () => {
     setProceso(loaded);
     latestProcesoRef.current = loaded;
     dirtyRef.current = false;
+    conflictoRef.current = false;
+    setConflicto(null);
   }, []);
 
   useEffect(() => {
@@ -220,6 +229,8 @@ export const App: React.FC = () => {
    */
   const flushSave = useCallback(async (): Promise<boolean> => {
     while (inFlightSaveRef.current) await inFlightSaveRef.current;
+    // Con un conflicto sin resolver no se guarda nada: la persona debe decidir qué versión conservar.
+    if (conflictoRef.current) return false;
     const procToSave = latestProcesoRef.current;
     if (!procToSave || !dirtyRef.current) return true;
 
@@ -251,6 +262,12 @@ export const App: React.FC = () => {
         await Promise.all(refreshes);
         return true;
       } catch (err) {
+        if (err instanceof ConflictoGuardadoError && err.actual.ficha.id === procToSave.ficha.id) {
+          conflictoRef.current = true;
+          setConflicto(err.actual);
+          setSaveStatus('conflict');
+          return false;
+        }
         console.error(err);
         setSaveStatus('error');
         return false;
@@ -273,6 +290,12 @@ export const App: React.FC = () => {
     return flushSave();
   }, [flushSave]);
 
+  /** Como flushPending, pero indica si se puede seguir: es false si el guardado chocó con otra persona. */
+  const flushPendingSafe = useCallback(async (): Promise<boolean> => {
+    await flushPending();
+    return !conflictoRef.current;
+  }, [flushPending]);
+
   const handleChangeProceso = useCallback(
     (updater: (prev: ProcesoCompleto) => ProcesoCompleto) => {
       setProceso((prev) => {
@@ -283,6 +306,7 @@ export const App: React.FC = () => {
       });
       dirtyRef.current = true;
       editVersionRef.current += 1;
+      if (conflictoRef.current) return;
       setSaveStatus('saving');
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       saveTimerRef.current = setTimeout(() => {
@@ -295,7 +319,7 @@ export const App: React.FC = () => {
 
   const handleSelectProceso = useCallback(
     async (id: string, openUnified = false) => {
-      await flushPending();
+      if (!(await flushPendingSafe())) return;
       loadProceso(await api.getProceso(id));
       setActiveStepId(null);
       setSaveStatus('idle');
@@ -304,7 +328,7 @@ export const App: React.FC = () => {
         setLayoutMode('diagram');
       }
     },
-    [flushPending, loadProceso]
+    [flushPendingSafe, loadProceso]
   );
 
   const reloadCurrentProceso = useCallback(async () => {
@@ -313,7 +337,7 @@ export const App: React.FC = () => {
   }, [loadProceso]);
 
   const handleNewProceso = useCallback(async () => {
-    await flushPending();
+    if (!(await flushPendingSafe())) return;
     const current = latestProcesoRef.current;
     const created = await api.createProceso({
       entidad_id: current?.ficha.entidad_id ?? null,
@@ -325,7 +349,53 @@ export const App: React.FC = () => {
     setActiveStepId(null);
     setLayoutMode((m) => (m === 'diagram' ? 'split' : m));
     showToast('Nuevo proceso creado');
-  }, [flushPending, refreshMetadata, loadProceso, showToast]);
+  }, [flushPendingSafe, refreshMetadata, loadProceso, showToast]);
+
+  // --- Conflicto de guardado (otra persona guardó antes) ---
+  const cargarVersionGuardada = useCallback(async () => {
+    if (!conflicto) return;
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    loadProceso(conflicto);
+    setActiveStepId(null);
+    setSaveStatus('idle');
+    try {
+      await refreshMetadata();
+    } catch (err) {
+      console.error(err);
+    }
+    showToast('Se cargó la versión que guardó la otra persona');
+  }, [conflicto, loadProceso, refreshMetadata, showToast]);
+
+  const sobrescribirConMisCambios = useCallback(async () => {
+    const guardada = conflicto;
+    const local = latestProcesoRef.current;
+    if (!guardada || !local) return;
+    setResolviendoConflicto(true);
+    try {
+      // Los pasos de la otra persona quedan en el Historial por si hay que recuperarlos.
+      await api.guardarVersion(guardada.ficha.id, {
+        origen: 'manual',
+        descripcion: 'Versión de otra persona, antes de guardar los cambios propios encima',
+      });
+      // Se parte de la revisión vigente para que este guardado sí se acepte.
+      const rebasada: ProcesoCompleto = { ...local, ficha: { ...local.ficha, revision: guardada.ficha.revision } };
+      latestProcesoRef.current = rebasada;
+      setProceso(rebasada);
+      conflictoRef.current = false;
+      setConflicto(null);
+      dirtyRef.current = true;
+      editVersionRef.current += 1;
+      if (await flushSave()) showToast('Tus cambios se guardaron');
+    } catch (err) {
+      console.error(err);
+      showToast('No se pudo guardar. Revisa tu conexión e inténtalo de nuevo.');
+    } finally {
+      setResolviendoConflicto(false);
+    }
+  }, [conflicto, flushSave, showToast]);
 
   const confirmDeleteProceso = useCallback(async () => {
     const current = latestProcesoRef.current;
@@ -395,13 +465,13 @@ export const App: React.FC = () => {
     }) => {
       const current = latestProcesoRef.current;
       if (!current) return;
-      await flushPending();
+      if (!(await flushPendingSafe())) return;
       await api.createEnlace({ origen_proceso_id: current.ficha.id, ...input });
       await reloadCurrentProceso();
       await refreshMetadata();
       showToast('Procesos enlazados correctamente');
     },
-    [flushPending, reloadCurrentProceso, refreshMetadata, showToast]
+    [flushPendingSafe, reloadCurrentProceso, refreshMetadata, showToast]
   );
 
   const handleCreateDraftAndLink = useCallback(
@@ -415,7 +485,7 @@ export const App: React.FC = () => {
     }) => {
       const current = latestProcesoRef.current;
       if (!current) return;
-      await flushPending();
+      if (!(await flushPendingSafe())) return;
       const draft = await api.createProceso({
         nombre: input.nombre,
         entidad_id: current.ficha.entidad_id,
@@ -435,7 +505,7 @@ export const App: React.FC = () => {
       await refreshMetadata();
       showToast(`Borrador "${draft.ficha.codigo || draft.ficha.nombre}" creado y enlazado inline`);
     },
-    [flushPending, reloadCurrentProceso, refreshMetadata, showToast]
+    [flushPendingSafe, reloadCurrentProceso, refreshMetadata, showToast]
   );
 
   const handleCreateEnlaceGlobal = useCallback(
@@ -446,24 +516,24 @@ export const App: React.FC = () => {
       tipo_enlace: TipoEnlace;
       nota?: string;
     }) => {
-      await flushPending();
+      if (!(await flushPendingSafe())) return;
       await api.createEnlace(input);
       await refreshMetadata();
       await reloadCurrentProceso();
       showToast('Conexión creada en el mapa de red');
     },
-    [flushPending, refreshMetadata, reloadCurrentProceso, showToast]
+    [flushPendingSafe, refreshMetadata, reloadCurrentProceso, showToast]
   );
 
   const handleDeleteEnlace = useCallback(
     async (id: string) => {
-      await flushPending();
+      if (!(await flushPendingSafe())) return;
       await api.deleteEnlace(id);
       await refreshMetadata();
       await reloadCurrentProceso();
       showToast('Enlace eliminado');
     },
-    [flushPending, refreshMetadata, reloadCurrentProceso, showToast]
+    [flushPendingSafe, refreshMetadata, reloadCurrentProceso, showToast]
   );
 
   // --- Diagram import ---
@@ -890,6 +960,16 @@ export const App: React.FC = () => {
       </Suspense>
 
       {/* In-app Delete Confirmation Modal (Rule 6.4) */}
+      {conflicto && proceso && (
+        <ConflictoModal
+          local={proceso}
+          guardada={conflicto}
+          ocupado={resolviendoConflicto}
+          onCargarGuardada={() => void cargarVersionGuardada()}
+          onSobrescribir={() => void sobrescribirConMisCambios()}
+        />
+      )}
+
       {deleteConfirmOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">

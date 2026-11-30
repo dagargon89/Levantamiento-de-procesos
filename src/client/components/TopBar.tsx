@@ -23,7 +23,7 @@ interface TopBarProps {
   proceso: ProcesoCompleto;
   procesos: ProcesoResumen[];
   totalEnlaces: number;
-  saveStatus: 'idle' | 'saving' | 'saved' | 'error';
+  saveStatus: 'idle' | 'saving' | 'saved' | 'error' | 'conflict';
   darkMode: boolean;
   onToggleDark: () => void;
   onSelectProceso: (id: string) => void;
@@ -255,6 +255,9 @@ const TopBarInner: React.FC<TopBarProps> = ({
             )}
             {saveStatus === 'error' && (
               <span className="text-red-500 font-medium">Error al guardar</span>
+            )}
+            {saveStatus === 'conflict' && (
+              <span className="text-amber-600 dark:text-amber-400 font-medium">Conflicto: falta decidir cómo guardar</span>
             )}
           </div>
         </div>

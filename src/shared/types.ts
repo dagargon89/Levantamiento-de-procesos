@@ -102,6 +102,8 @@ export interface FichaProceso {
   objetivo: string;
   creado_en: string;
   actualizado_en: string;
+  /** Número de guardado del proceso. El cliente lo devuelve al guardar para detectar conflictos. */
+  revision: number;
 }
 
 export interface SipocData {
@@ -319,4 +321,12 @@ export interface EstadoIA {
   disponible: boolean;
   modelo: string;
   motivo?: string;
+}
+
+/** Respuesta 409 de `PUT /api/procesos/:id`: otra persona guardó este proceso después de que se abrió. */
+export interface ConflictoGuardado {
+  error: string;
+  codigo: 'conflicto';
+  /** Estado actual guardado en el servidor. */
+  actual: ProcesoCompleto;
 }

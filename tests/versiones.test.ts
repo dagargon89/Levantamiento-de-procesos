@@ -42,18 +42,19 @@ describe('Historial de pasos (versiones del diagrama)', () => {
     const t = setup();
     const original = await t.getProceso();
 
-    // Editing only the ficha does not create a version.
-    await t.save({ ...original, ficha: { ...original.ficha, objetivo: 'Otro objetivo' } });
+    // Editing only the ficha does not create a version. Each save starts from the revision the previous one returned.
+    const tras1 = (await (await t.save({ ...original, ficha: { ...original.ficha, objetivo: 'Otro objetivo' } })).json()) as ProcesoCompleto;
     expect(await t.versiones()).toHaveLength(0);
 
-    const editado = { ...original, pasos: original.pasos.slice(0, 3) };
-    expect((await t.save(editado)).status).toBe(200);
+    const res2 = await t.save({ ...tras1, pasos: original.pasos.slice(0, 3) });
+    expect(res2.status).toBe(200);
+    const tras2 = (await res2.json()) as ProcesoCompleto;
     let versiones = await t.versiones();
     expect(versiones).toHaveLength(1);
     expect(versiones[0]).toMatchObject({ origen: 'auto', num_pasos: 6 });
 
     // A second change right away does not pile up another snapshot.
-    await t.save({ ...editado, pasos: editado.pasos.slice(0, 2) });
+    expect((await t.save({ ...tras2, pasos: tras2.pasos.slice(0, 2) })).status).toBe(200);
     versiones = await t.versiones();
     expect(versiones).toHaveLength(1);
   });

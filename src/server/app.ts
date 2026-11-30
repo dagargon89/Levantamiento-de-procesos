@@ -18,6 +18,7 @@ import {
   listProcesos,
   restaurarVersion,
   saveProceso,
+  ConflictoGuardadoError,
 } from './services/procesosService.js';
 import { eliminarVersion, getVersion, listVersiones } from './services/versionesService.js';
 import {
@@ -33,6 +34,7 @@ import {
   type AiClient,
 } from './services/aiService.js';
 import type {
+  ConflictoGuardado,
   EstadoIA,
   GenerarPasosRequest,
   ProcesoCompleto,
@@ -164,6 +166,13 @@ export function createApp(db: DatabaseSync, options: AppOptions = {}) {
       const updated = saveProceso(db, c.req.param('id'), body);
       return c.json(updated);
     } catch (err) {
+      if (err instanceof ConflictoGuardadoError) {
+        const actual = getProcesoById(db, err.procesoId);
+        if (actual) {
+          const conflicto: ConflictoGuardado = { error: err.message, codigo: 'conflicto', actual };
+          return c.json(conflicto, 409);
+        }
+      }
       return c.json({ error: (err as Error).message }, 400);
     }
   });

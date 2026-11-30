@@ -100,7 +100,9 @@ export function initSchema(db: DatabaseSync): void {
       val_fecha TEXT NOT NULL DEFAULT '',
 
       creado_en TEXT NOT NULL DEFAULT (datetime('now')),
-      actualizado_en TEXT NOT NULL DEFAULT (datetime('now'))
+      actualizado_en TEXT NOT NULL DEFAULT (datetime('now')),
+      -- Sube en cada guardado: detecta que otra persona guardó antes (control de concurrencia optimista).
+      revision INTEGER NOT NULL DEFAULT 1
     );
 
     CREATE UNIQUE INDEX IF NOT EXISTS idx_procesos_prefijo_consecutivo
@@ -171,4 +173,10 @@ export function initSchema(db: DatabaseSync): void {
     );
     CREATE INDEX IF NOT EXISTS idx_pasos_versiones_proceso ON pasos_versiones(proceso_id, creado_en);
   `);
+
+  // Bases creadas antes de existir `revision`: se agrega la columna sin tocar los datos.
+  const columnas = db.prepare('PRAGMA table_info(procesos)').all() as Array<{ name: string }>;
+  if (!columnas.some((c) => c.name === 'revision')) {
+    db.exec('ALTER TABLE procesos ADD COLUMN revision INTEGER NOT NULL DEFAULT 1');
+  }
 }

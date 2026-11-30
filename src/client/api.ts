@@ -1,5 +1,6 @@
 import type {
   Area,
+  ConflictoGuardado,
   CatalogoItem,
   Catalogos,
   EnlaceProceso,
@@ -17,6 +18,17 @@ import type {
 } from '@shared/types';
 import { slugifyFilename } from '@shared/coding';
 
+/** El servidor rechazó un guardado porque otra persona guardó antes. Trae el estado actual del proceso. */
+export class ConflictoGuardadoError extends Error {
+  constructor(
+    message: string,
+    public readonly actual: ProcesoCompleto
+  ) {
+    super(message);
+    this.name = 'ConflictoGuardadoError';
+  }
+}
+
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
@@ -24,6 +36,10 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
+    if (res.status === 409 && (data as Partial<ConflictoGuardado>).codigo === 'conflicto') {
+      const c = data as ConflictoGuardado;
+      throw new ConflictoGuardadoError(c.error, c.actual);
+    }
     throw new Error((data as { error?: string }).error || `Error ${res.status}`);
   }
   return res.json() as Promise<T>;

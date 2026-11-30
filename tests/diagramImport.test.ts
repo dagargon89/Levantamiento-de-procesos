@@ -22,6 +22,7 @@ function makeProceso(pasos: Paso[]): ProcesoCompleto {
       id: 'proc-1',
       codigo: 'FCFN-ADM-01',
       codigo_congelado: false,
+      revision: 1,
       prefijo: 'FCFN-ADM',
       consecutivo: 1,
       estado: 'en_captura',

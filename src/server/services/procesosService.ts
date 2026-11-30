@@ -465,6 +465,7 @@ function mapProcesoRow(
       objetivo: String(row.objetivo ?? ''),
       creado_en: String(row.creado_en ?? ''),
       actualizado_en: String(row.actualizado_en ?? ''),
+      revision: Number(row.revision ?? 1),
     },
     sipoc: {
       proveedores: String(row.sipoc_proveedores ?? ''),
@@ -541,12 +542,20 @@ function createProcesoImpl(
   return getProcesoById(db, id)!;
 }
 
+/** Otra persona guardó el proceso después de que quien intenta guardar lo abrió. */
+export class ConflictoGuardadoError extends Error {
+  constructor(public readonly procesoId: string) {
+    super('Otra persona guardó cambios en este proceso mientras lo editabas.');
+    this.name = 'ConflictoGuardadoError';
+  }
+}
+
 function saveProcesoImpl(
   db: DatabaseSync,
   id: string,
   payload: ProcesoCompleto
 ): ProcesoCompleto {
-  const existing = prepared(db, 'SELECT id, codigo, codigo_congelado, prefijo, consecutivo, entidad_id, area_id FROM procesos WHERE id = ?')
+  const existing = prepared(db, 'SELECT id, codigo, codigo_congelado, prefijo, consecutivo, entidad_id, area_id, revision FROM procesos WHERE id = ?')
     .get(id) as
     | {
         id: string;
@@ -556,11 +565,18 @@ function saveProcesoImpl(
         consecutivo: number | null;
         entidad_id: string | null;
         area_id: string | null;
+        revision: number;
       }
     | undefined;
 
   if (!existing) {
     throw new Error('Proceso no encontrado');
+  }
+  // Control de concurrencia: si quien guarda partió de una revisión anterior, alguien guardó antes.
+  // Se comprueba antes de escribir nada. Sin `revision` en el cuerpo (llamadas internas) no se valida.
+  const revisionBase = payload.ficha.revision;
+  if (typeof revisionBase === 'number' && revisionBase !== Number(existing.revision)) {
+    throw new ConflictoGuardadoError(id);
   }
 
   const { ficha, sipoc, pasos, excepciones, campos_gestion, validacion } = payload;
@@ -643,7 +659,8 @@ function saveProcesoImpl(
         val_check_suplente = ?,
         val_validado_por = ?,
         val_fecha = ?,
-        actualizado_en = datetime('now')
+        actualizado_en = datetime('now'),
+        revision = revision + 1
       WHERE id = ?
     `).run(
       codigo,
