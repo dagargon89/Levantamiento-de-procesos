@@ -6,17 +6,17 @@ import path from 'node:path';
 import { getDb } from './db/index.js';
 import { seedDatabase } from './db/seed.js';
 import { createApp } from './app.js';
-import { resolveAuthFromEnv } from './auth.js';
+import { resolveAdminFromEnv } from './auth.js';
 
 const db = getDb();
 seedDatabase(db);
 
-const auth = resolveAuthFromEnv();
-const app = createApp(db, { auth });
-if (auth === 'locked') {
-  console.warn('APP_PASSWORD no está definido: la app responde 503 hasta configurarlo.');
-} else if (auth) {
-  console.log(`Acceso protegido con usuario "${auth.user}".`);
+const admin = resolveAdminFromEnv();
+const app = createApp(db, { admin });
+if (admin.tipo === 'nadie') {
+  console.warn('APP_PASSWORD no está definido: nadie podrá entrar como administradora ni borrar procesos.');
+} else if (admin.tipo === 'contrasena') {
+  console.log('Acceso abierto. Solo la administradora (con contraseña) puede borrar procesos.');
 }
 
 // Serve built frontend in production if dist/client exists

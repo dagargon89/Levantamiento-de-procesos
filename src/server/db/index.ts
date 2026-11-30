@@ -102,7 +102,9 @@ export function initSchema(db: DatabaseSync): void {
       creado_en TEXT NOT NULL DEFAULT (datetime('now')),
       actualizado_en TEXT NOT NULL DEFAULT (datetime('now')),
       -- Sube en cada guardado: detecta que otra persona guardó antes (control de concurrencia optimista).
-      revision INTEGER NOT NULL DEFAULT 1
+      revision INTEGER NOT NULL DEFAULT 1,
+      -- Nombre de quien creó el proceso (texto libre: no hay cuentas de usuario).
+      creado_por TEXT NOT NULL DEFAULT ''
     );
 
     CREATE UNIQUE INDEX IF NOT EXISTS idx_procesos_prefijo_consecutivo
@@ -172,11 +174,37 @@ export function initSchema(db: DatabaseSync): void {
       creado_en TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );
     CREATE INDEX IF NOT EXISTS idx_pasos_versiones_proceso ON pasos_versiones(proceso_id, creado_en);
+
+    -- Acceso por invitación: cada dispositivo que pide entrar queda aquí hasta que la administradora decide.
+    CREATE TABLE IF NOT EXISTS accesos (
+      id TEXT PRIMARY KEY,
+      nombre TEXT NOT NULL,
+      estado TEXT NOT NULL CHECK(estado IN ('pendiente', 'aprobado', 'rechazado', 'revocado')),
+      secreto_hash TEXT NOT NULL,
+      dispositivo TEXT NOT NULL DEFAULT '',
+      creado_en TEXT NOT NULL,
+      resuelto_en TEXT,
+      expira_en TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_accesos_estado ON accesos(estado);
+
+    -- Una sola invitación vigente a la vez (la del QR); generar otra invalida la anterior.
+    CREATE TABLE IF NOT EXISTS invitacion (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      token TEXT NOT NULL,
+      creado_en TEXT NOT NULL,
+      expira_en TEXT NOT NULL
+    );
   `);
 
-  // Bases creadas antes de existir `revision`: se agrega la columna sin tocar los datos.
-  const columnas = db.prepare('PRAGMA table_info(procesos)').all() as Array<{ name: string }>;
-  if (!columnas.some((c) => c.name === 'revision')) {
-    db.exec('ALTER TABLE procesos ADD COLUMN revision INTEGER NOT NULL DEFAULT 1');
+  // Bases creadas antes de existir estas columnas: se agregan sin tocar los datos.
+  agregarColumnaSiFalta(db, 'procesos', 'revision', 'INTEGER NOT NULL DEFAULT 1');
+  agregarColumnaSiFalta(db, 'procesos', 'creado_por', "TEXT NOT NULL DEFAULT ''");
+}
+
+function agregarColumnaSiFalta(db: DatabaseSync, tabla: string, columna: string, definicion: string): void {
+  const columnas = db.prepare(`PRAGMA table_info(${tabla})`).all() as Array<{ name: string }>;
+  if (!columnas.some((c) => c.name === columna)) {
+    db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${columna} ${definicion}`);
   }
 }

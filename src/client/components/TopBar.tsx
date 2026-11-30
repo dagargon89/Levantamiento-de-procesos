@@ -10,10 +10,14 @@ import {
   Pause,
   Play,
   Plus,
+  QrCode,
   RotateCcw,
+  Lock,
   Search,
+  ShieldCheck,
   Sun,
   Trash2,
+  UserRound,
 } from 'lucide-react';
 import { TOTAL_MEETING_MINUTES, type ProcesoCompleto, type ProcesoResumen } from '@shared/types';
 import { normalizeText } from '@shared/coding';
@@ -25,6 +29,16 @@ interface TopBarProps {
   totalEnlaces: number;
   saveStatus: 'idle' | 'saving' | 'saved' | 'error' | 'conflict';
   darkMode: boolean;
+  /** Solo la administradora ve el botón de borrar. */
+  esAdmin: boolean;
+  nombreUsuario: string;
+  /** Quien entró con aprobación no cambia su nombre: es el que dio al pedir acceso. */
+  nombreEditable: boolean;
+  /** Solicitudes de acceso en espera (solo se muestran a la administradora). */
+  pendientesAcceso: number;
+  onAbrirAccesos: () => void;
+  onAdminClick: () => void;
+  onCambiarNombre: () => void;
   onToggleDark: () => void;
   onSelectProceso: (id: string) => void;
   onNewProceso: () => void;
@@ -39,6 +53,13 @@ const TopBarInner: React.FC<TopBarProps> = ({
   totalEnlaces,
   saveStatus,
   darkMode,
+  esAdmin,
+  nombreUsuario,
+  nombreEditable,
+  pendientesAcceso,
+  onAbrirAccesos,
+  onAdminClick,
+  onCambiarNombre,
   onToggleDark,
   onSelectProceso,
   onNewProceso,
@@ -333,13 +354,68 @@ const TopBarInner: React.FC<TopBarProps> = ({
             <span className="hidden sm:inline">Exportar</span>
           </button>
 
+          {nombreEditable ? (
+            <button
+              type="button"
+              onClick={onCambiarNombre}
+              className="hidden md:inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 px-2.5 py-1.5 text-xs font-medium transition-colors max-w-[11rem]"
+              title="Tu nombre: queda como autor de los procesos que crees. Clic para cambiarlo."
+            >
+              <UserRound className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{nombreUsuario || 'Poner mi nombre'}</span>
+            </button>
+          ) : (
+            <div
+              className="hidden md:inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 px-2.5 py-1.5 text-xs font-medium max-w-[11rem]"
+              title="Entraste con este nombre"
+            >
+              <UserRound className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{nombreUsuario}</span>
+            </div>
+          )}
+
+          {esAdmin && (
+            <button
+              type="button"
+              onClick={onAbrirAccesos}
+              className="relative inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 dark:border-indigo-900 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 px-2.5 py-1.5 text-xs font-medium transition-colors"
+              title="Invitación por QR y solicitudes de acceso"
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Acceso</span>
+              {pendientesAcceso > 0 && (
+                <span
+                  className="absolute -top-1.5 -right-1.5 min-w-[1.1rem] rounded-full bg-red-500 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white"
+                  aria-label={`${pendientesAcceso} solicitudes en espera`}
+                >
+                  {pendientesAcceso}
+                </span>
+              )}
+            </button>
+          )}
+
+          {esAdmin && (
+            <button
+              type="button"
+              onClick={onDeleteProceso}
+              className="inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-red-300 hover:text-red-600 dark:hover:text-red-400 text-slate-500 dark:text-slate-400 p-1.5 transition-colors"
+              title="Eliminar proceso"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={onDeleteProceso}
-            className="inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-red-300 hover:text-red-600 dark:hover:text-red-400 text-slate-500 dark:text-slate-400 p-1.5 transition-colors"
-            title="Eliminar proceso"
+            onClick={onAdminClick}
+            className={`inline-flex items-center justify-center rounded-xl border p-1.5 transition-colors ${
+              esAdmin
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400'
+            }`}
+            title={esAdmin ? 'Administradora: clic para salir' : 'Entrar como administradora (para borrar procesos)'}
           >
-            <Trash2 className="w-4 h-4" />
+            {esAdmin ? <ShieldCheck className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
           </button>
 
           <button

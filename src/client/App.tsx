@@ -15,6 +15,7 @@ import {
   type Catalogos,
   type EnlaceProceso,
   type GenerarPasosResponse,
+  type PanelAccesos,
   type ProcesoCompleto,
   type ProcesoResumen,
   type RamaEnlace,
@@ -24,6 +25,8 @@ import { computeBlockCompletion, validateProceso } from '@shared/validation';
 import { api, ConflictoGuardadoError } from './api';
 import { TopBar } from './components/TopBar';
 import { ConflictoModal } from './components/ConflictoModal';
+import { NombreModal } from './components/NombreModal';
+import { AdminLoginModal } from './components/AdminLoginModal';
 import { BlockNav, type WorkspaceLayoutMode } from './components/BlockNav';
 import { DiagramPanel } from './components/DiagramPanel';
 import { ContextoBlock } from './components/blocks/ContextoBlock';
@@ -43,6 +46,7 @@ const MacroMapModal = lazy(() =>
 const ExportModal = lazy(() => import('./components/ExportModal').then((m) => ({ default: m.ExportModal })));
 const DiagramImportModal = lazy(() => import('./components/DiagramImportModal'));
 const HistorialModal = lazy(() => import('./components/HistorialModal'));
+const AccesosModal = lazy(() => import('./components/AccesosModal'));
 
 const EMPTY_COMPLETION = {
   contexto: false,
@@ -69,6 +73,25 @@ function sameLinks(a: EnlaceProceso[], b: EnlaceProceso[]): boolean {
       );
     })
   );
+}
+
+const CLAVE_NOMBRE = 'procesos-nombre';
+
+/** Nombre que esta persona escribió en este navegador (no hay cuentas; solo se usa como autor de lo que crea). */
+function leerNombreGuardado(): string {
+  try {
+    return localStorage.getItem(CLAVE_NOMBRE) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function guardarNombre(nombre: string) {
+  try {
+    localStorage.setItem(CLAVE_NOMBRE, nombre);
+  } catch {
+    // Sin almacenamiento (modo privado): se vuelve a pedir la próxima vez.
+  }
 }
 
 /** Copies the server-owned fields of a save response, keeping object identity when nothing changed. */
@@ -125,7 +148,14 @@ function hasNewCatalogNames(proc: ProcesoCompleto, cats: Catalogos): boolean {
   );
 }
 
-export const App: React.FC = () => {
+export interface AppProps {
+  /** Quién es esta persona según el servidor: administradora o empleada con acceso aprobado. */
+  sesion: { rol: 'admin' | 'usuario'; nombre: string };
+  /** Pide volver a consultar la sesión (después de entrar o salir como administradora). */
+  onSesionCambio: () => void;
+}
+
+export const App: React.FC<AppProps> = ({ sesion, onSesionCambio }) => {
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem('procesos-theme') === 'dark';
@@ -163,6 +193,18 @@ export const App: React.FC = () => {
   const [conflicto, setConflicto] = useState<ProcesoCompleto | null>(null);
   const [resolviendoConflicto, setResolviendoConflicto] = useState(false);
   const conflictoRef = useRef(false);
+
+  // --- Quién captura (sin cuentas) y administradora ---
+  // Quien entró con aprobación usa el nombre que dio al pedir acceso; la administradora usa el que guarde en este navegador.
+  const [nombreUsuario, setNombreUsuario] = useState(() => (sesion.rol === 'usuario' ? sesion.nombre : leerNombreGuardado()));
+  const nombreRef = useRef(nombreUsuario);
+  nombreRef.current = nombreUsuario;
+  const [nombreModal, setNombreModal] = useState(false);
+  const nombreResolverRef = useRef<((nombre: string | null) => void) | null>(null);
+  const esAdmin = sesion.rol === 'admin';
+  const [accesosOpen, setAccesosOpen] = useState(false);
+  const [accesosPanel, setAccesosPanel] = useState<PanelAccesos | null>(null);
+  const [adminLoginOpen, setAdminLoginOpen] = useState(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dirtyRef = useRef(false);
   /** Incremented on every local edit; a save only clears `dirty` if no edit happened meanwhile. */
@@ -213,7 +255,7 @@ export const App: React.FC = () => {
         if (list.length > 0) {
           loadProceso(await api.getProceso(list[0].id));
         } else {
-          loadProceso(await api.createProceso());
+          loadProceso(await api.createProceso({ creado_por: nombreRef.current }));
           await refreshMetadata();
         }
       } finally {
@@ -221,6 +263,59 @@ export const App: React.FC = () => {
       }
     })();
   }, [refreshMetadata, loadProceso]);
+
+  // La administradora ve en vivo las solicitudes de acceso: se consultan cada pocos segundos.
+  useEffect(() => {
+    if (!esAdmin) return;
+    let vigente = true;
+    let previas = -1;
+    const cargar = async () => {
+      try {
+        const panel = await api.adminAccesos();
+        if (!vigente) return;
+        setAccesosPanel(panel);
+        if (previas >= 0 && panel.pendientes.length > previas) {
+          const nuevos = panel.pendientes.length - previas;
+          showToast(
+            nuevos === 1
+              ? `Solicitud de acceso: ${panel.pendientes[panel.pendientes.length - 1].nombre}`
+              : `${nuevos} solicitudes de acceso nuevas`
+          );
+        }
+        previas = panel.pendientes.length;
+      } catch (err) {
+        console.error(err);
+      }
+    };
+    void cargar();
+    const t = setInterval(cargar, 5000);
+    return () => {
+      vigente = false;
+      clearInterval(t);
+    };
+  }, [esAdmin, showToast]);
+
+  /** Devuelve el nombre de quien captura; si no lo hay, lo pide. `null` si la persona cancela. */
+  const pedirNombre = useCallback((cambiar = false): Promise<string | null> => {
+    if (nombreRef.current && !cambiar) return Promise.resolve(nombreRef.current);
+    if (sesion.rol === 'usuario') return Promise.resolve(sesion.nombre);
+    nombreResolverRef.current?.(null);
+    return new Promise((resolve) => {
+      nombreResolverRef.current = resolve;
+      setNombreModal(true);
+    });
+  }, []);
+
+  const cerrarNombre = useCallback((nombre: string | null) => {
+    if (nombre) {
+      guardarNombre(nombre);
+      nombreRef.current = nombre;
+      setNombreUsuario(nombre);
+    }
+    nombreResolverRef.current?.(nombre);
+    nombreResolverRef.current = null;
+    setNombreModal(false);
+  }, []);
 
   /**
    * Saves the latest local version if it has unsaved edits. Saves never overlap:
@@ -338,10 +433,13 @@ export const App: React.FC = () => {
 
   const handleNewProceso = useCallback(async () => {
     if (!(await flushPendingSafe())) return;
+    const creador = await pedirNombre();
+    if (!creador) return;
     const current = latestProcesoRef.current;
     const created = await api.createProceso({
       entidad_id: current?.ficha.entidad_id ?? null,
       area_id: current?.ficha.area_id ?? null,
+      creado_por: creador,
     });
     await refreshMetadata();
     loadProceso(created);
@@ -349,7 +447,7 @@ export const App: React.FC = () => {
     setActiveStepId(null);
     setLayoutMode((m) => (m === 'diagram' ? 'split' : m));
     showToast('Nuevo proceso creado');
-  }, [flushPendingSafe, refreshMetadata, loadProceso, showToast]);
+  }, [flushPendingSafe, pedirNombre, refreshMetadata, loadProceso, showToast]);
 
   // --- Conflicto de guardado (otra persona guardó antes) ---
   const cargarVersionGuardada = useCallback(async () => {
@@ -402,14 +500,48 @@ export const App: React.FC = () => {
     if (!current) return;
     setDeleteConfirmOpen(false);
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    const teniaCambios = dirtyRef.current;
     dirtyRef.current = false;
     while (inFlightSaveRef.current) await inFlightSaveRef.current;
-    const { nextProcesoId } = await api.deleteProceso(current.ficha.id);
-    await refreshMetadata();
-    loadProceso(await api.getProceso(nextProcesoId));
-    setActiveStepId(null);
-    showToast('Proceso eliminado');
-  }, [refreshMetadata, loadProceso, showToast]);
+    try {
+      const { nextProcesoId } = await api.deleteProceso(current.ficha.id);
+      await refreshMetadata();
+      loadProceso(await api.getProceso(nextProcesoId));
+      setActiveStepId(null);
+      showToast('Proceso eliminado');
+    } catch (err) {
+      // Lo más probable: la sesión de administradora venció. El proceso sigue intacto.
+      console.error(err);
+      dirtyRef.current = teniaCambios;
+      showToast(err instanceof Error ? err.message : 'No se pudo eliminar el proceso.');
+      onSesionCambio();
+    }
+  }, [refreshMetadata, loadProceso, showToast, onSesionCambio]);
+
+  // --- Administradora ---
+  const handleAdminClick = useCallback(async () => {
+    if (esAdmin) {
+      try {
+        await api.salirAdmin();
+      } catch (err) {
+        console.error(err);
+      }
+      onSesionCambio();
+    } else {
+      setAdminLoginOpen(true);
+    }
+  }, [esAdmin, onSesionCambio]);
+
+  const entrarComoAdmin = useCallback(
+    async (contrasena: string) => {
+      await api.entrarAdmin(contrasena); // si falla, el modal muestra el mensaje
+      setAdminLoginOpen(false);
+      onSesionCambio();
+    },
+    [onSesionCambio]
+  );
+
+  const cambiarNombre = useCallback(() => void pedirNombre(true), [pedirNombre]);
 
   // --- Inline catalog creators ---
   const handleCreateEntidad = useCallback(
@@ -486,12 +618,15 @@ export const App: React.FC = () => {
       const current = latestProcesoRef.current;
       if (!current) return;
       if (!(await flushPendingSafe())) return;
+      const creador = await pedirNombre();
+      if (!creador) return;
       const draft = await api.createProceso({
         nombre: input.nombre,
         entidad_id: current.ficha.entidad_id,
         area_id: input.area_id,
         estado: 'borrador',
         withInitialStep: false,
+        creado_por: creador,
       });
       await api.createEnlace({
         origen_proceso_id: current.ficha.id,
@@ -505,7 +640,7 @@ export const App: React.FC = () => {
       await refreshMetadata();
       showToast(`Borrador "${draft.ficha.codigo || draft.ficha.nombre}" creado y enlazado inline`);
     },
-    [flushPendingSafe, reloadCurrentProceso, refreshMetadata, showToast]
+    [flushPendingSafe, pedirNombre, reloadCurrentProceso, refreshMetadata, showToast]
   );
 
   const handleCreateEnlaceGlobal = useCallback(
@@ -547,11 +682,14 @@ export const App: React.FC = () => {
       if (!current) return;
 
       if (modo === 'nuevo') {
+        const creador = await pedirNombre();
+        if (!creador) throw new Error('Escribe tu nombre para crear el proceso nuevo.');
         const created = await api.createProceso({
           nombre,
           entidad_id: current.ficha.entidad_id,
           area_id: current.ficha.area_id,
           withInitialStep: false,
+          creado_por: creador,
         });
         const saved = await api.saveProceso(created.ficha.id, {
           ...created,
@@ -588,7 +726,7 @@ export const App: React.FC = () => {
           : `Pasos reemplazados por ${pasos.length} pasos importados`
       );
     },
-    [flushPending, flushSave, refreshMetadata, loadProceso, showToast]
+    [flushPending, flushSave, pedirNombre, refreshMetadata, loadProceso, showToast]
   );
 
   // --- Stable callbacks for memoized children ---
@@ -732,6 +870,13 @@ export const App: React.FC = () => {
         totalEnlaces={allEnlaces.length}
         saveStatus={saveStatus}
         darkMode={darkMode}
+        esAdmin={esAdmin}
+        nombreUsuario={nombreUsuario}
+        nombreEditable={sesion.rol === 'admin'}
+        pendientesAcceso={accesosPanel?.pendientes.length ?? 0}
+        onAbrirAccesos={() => setAccesosOpen(true)}
+        onAdminClick={() => void handleAdminClick()}
+        onCambiarNombre={cambiarNombre}
         onToggleDark={toggleDark}
         onSelectProceso={selectProceso}
         onNewProceso={newProceso}
@@ -922,6 +1067,9 @@ export const App: React.FC = () => {
       </main>
 
       <Suspense fallback={null}>
+        {accesosOpen && esAdmin && (
+          <AccesosModal panel={accesosPanel} onPanel={setAccesosPanel} onCerrar={() => setAccesosOpen(false)} />
+        )}
         {macroMapOpen && (
           <MacroMapModal
             open
@@ -960,6 +1108,12 @@ export const App: React.FC = () => {
       </Suspense>
 
       {/* In-app Delete Confirmation Modal (Rule 6.4) */}
+      {nombreModal && (
+        <NombreModal inicial={nombreUsuario} onGuardar={(n) => cerrarNombre(n)} onCancelar={() => cerrarNombre(null)} />
+      )}
+
+      {adminLoginOpen && <AdminLoginModal onEntrar={entrarComoAdmin} onCerrar={() => setAdminLoginOpen(false)} />}
+
       {conflicto && proceso && (
         <ConflictoModal
           local={proceso}

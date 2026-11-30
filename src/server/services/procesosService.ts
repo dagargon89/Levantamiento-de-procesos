@@ -466,6 +466,7 @@ function mapProcesoRow(
       creado_en: String(row.creado_en ?? ''),
       actualizado_en: String(row.actualizado_en ?? ''),
       revision: Number(row.revision ?? 1),
+      creado_por: String(row.creado_por ?? ''),
     },
     sipoc: {
       proveedores: String(row.sipoc_proveedores ?? ''),
@@ -505,6 +506,7 @@ function createProcesoImpl(
     tipo?: TipoProceso;
     estado?: EstadoProceso;
     withInitialStep?: boolean;
+    creado_por?: string;
   }
 ): ProcesoCompleto {
   const id = `proc-${crypto.randomUUID().slice(0, 8)}`;
@@ -514,12 +516,13 @@ function createProcesoImpl(
   const estado: EstadoProceso = opts?.estado ?? 'en_captura';
   const tipo: TipoProceso = opts?.tipo ?? 'Sustantivo';
   const nombre = cleanDisplayName(opts?.nombre ?? '');
+  const creadoPor = limpiarNombrePersona(opts?.creado_por);
 
   prepared(db, `
     INSERT INTO procesos (
       id, codigo, codigo_congelado, prefijo, consecutivo, estado, es_ejemplo,
-      nombre, entidad_id, area_id, tipo
-    ) VALUES (?, ?, 0, ?, ?, ?, 0, ?, ?, ?, ?)
+      nombre, entidad_id, area_id, tipo, creado_por
+    ) VALUES (?, ?, 0, ?, ?, ?, 0, ?, ?, ?, ?, ?)
   `).run(
     id,
     codeInfo.codigo,
@@ -529,7 +532,8 @@ function createProcesoImpl(
     nombre,
     entidadId,
     areaId,
-    tipo
+    tipo,
+    creadoPor
   );
 
   if (opts?.withInitialStep !== false && estado !== 'borrador') {
@@ -540,6 +544,11 @@ function createProcesoImpl(
   }
 
   return getProcesoById(db, id)!;
+}
+
+/** Nombre de una persona escrito a mano: sin espacios de más y de largo razonable. */
+export function limpiarNombrePersona(valor: unknown): string {
+  return typeof valor === 'string' ? cleanDisplayName(valor).slice(0, 80) : '';
 }
 
 /** Otra persona guardó el proceso después de que quien intenta guardar lo abrió. */
@@ -659,6 +668,7 @@ function saveProcesoImpl(
         val_check_suplente = ?,
         val_validado_por = ?,
         val_fecha = ?,
+        creado_por = COALESCE(?, creado_por),
         actualizado_en = datetime('now'),
         revision = revision + 1
       WHERE id = ?
@@ -692,6 +702,7 @@ function saveProcesoImpl(
       validacion.check_suplente ? 1 : 0,
       validacion.validado_por.trim(),
       validacion.fecha.trim(),
+      typeof ficha.creado_por === 'string' ? limpiarNombrePersona(ficha.creado_por) : null,
       id
     );
 

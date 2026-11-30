@@ -71,6 +71,20 @@ const ContextoBlockInner: React.FC<ContextoBlockProps> = ({
           />
         </div>
 
+        <div className="md:col-span-2">
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+            Creado por
+          </label>
+          <input
+            type="text"
+            value={ficha.creado_por ?? ''}
+            maxLength={80}
+            onChange={(e) => updateFicha({ creado_por: e.target.value })}
+            placeholder="Nombre de quien creó este proceso"
+            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+          />
+        </div>
+
         <div>
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
             Entidad dueña

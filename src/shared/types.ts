@@ -104,6 +104,8 @@ export interface FichaProceso {
   actualizado_en: string;
   /** Número de guardado del proceso. El cliente lo devuelve al guardar para detectar conflictos. */
   revision: number;
+  /** Nombre de quien creó el proceso (texto libre; no hay cuentas de usuario). */
+  creado_por: string;
 }
 
 export interface SipocData {
@@ -329,4 +331,41 @@ export interface ConflictoGuardado {
   codigo: 'conflicto';
   /** Estado actual guardado en el servidor. */
   actual: ProcesoCompleto;
+}
+
+// --- Acceso por invitación con aprobación ---
+
+export type RolSesion = 'admin' | 'usuario' | 'pendiente' | 'rechazado' | 'sin_acceso';
+
+/** Quién es esta persona para el servidor. `configurada` es false si el servidor no tiene contraseña de administradora. */
+export interface SesionInfo {
+  rol: RolSesion;
+  nombre?: string;
+  configurada: boolean;
+}
+
+export type EstadoAcceso = 'pendiente' | 'aprobado' | 'rechazado' | 'revocado';
+
+export interface AccesoResumen {
+  id: string;
+  nombre: string;
+  estado: EstadoAcceso;
+  /** Por ejemplo "Chrome en Android": ayuda a distinguir dispositivos. */
+  dispositivo: string;
+  creado_en: string;
+  resuelto_en: string | null;
+  expira_en: string | null;
+}
+
+/** Código del QR vigente. Se comparte como `/?acceso=<token>`. */
+export interface InvitacionActiva {
+  token: string;
+  creado_en: string;
+  expira_en: string;
+}
+
+export interface PanelAccesos {
+  invitacion: InvitacionActiva | null;
+  pendientes: AccesoResumen[];
+  activos: AccesoResumen[];
 }

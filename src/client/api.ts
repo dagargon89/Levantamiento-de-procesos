@@ -8,15 +8,21 @@ import type {
   EstadoIA,
   GenerarPasosRequest,
   GenerarPasosResponse,
+  InvitacionActiva,
+  PanelAccesos,
   ProcesoCompleto,
   ProcesoResumen,
   RamaEnlace,
+  SesionInfo,
   TipoEnlace,
   TipoProceso,
   VersionPasos,
   VersionPasosDetalle,
 } from '@shared/types';
 import { slugifyFilename } from '@shared/coding';
+
+/** Se dispara cuando el servidor responde que ya no hay sesión válida. */
+export const EVENTO_SIN_ACCESO = 'procesos:sin-acceso';
 
 /** El servidor rechazó un guardado porque otra persona guardó antes. Trae el estado actual del proceso. */
 export class ConflictoGuardadoError extends Error {
@@ -36,6 +42,10 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
+    // La sesión se perdió (revocada, vencida): la app vuelve a la pantalla de acceso.
+    if (res.status === 401 && (data as { codigo?: string }).codigo === 'sin_acceso') {
+      window.dispatchEvent(new Event(EVENTO_SIN_ACCESO));
+    }
     if (res.status === 409 && (data as Partial<ConflictoGuardado>).codigo === 'conflicto') {
       const c = data as ConflictoGuardado;
       throw new ConflictoGuardadoError(c.error, c.actual);
@@ -77,6 +87,7 @@ export const api = {
     tipo?: TipoProceso;
     estado?: 'borrador' | 'en_captura' | 'validado';
     withInitialStep?: boolean;
+    creado_por?: string;
   }) =>
     apiJson<ProcesoCompleto>('/api/procesos', {
       method: 'POST',
@@ -91,6 +102,31 @@ export const api = {
       body: JSON.stringify(payload),
     });
   },
+
+  getSesion: () => apiJson<SesionInfo>('/api/sesion'),
+
+  solicitarAcceso: (token: string, nombre: string) =>
+    apiJson<{ estado: 'pendiente' | 'aprobado' }>('/api/acceso/solicitar', {
+      method: 'POST',
+      body: JSON.stringify({ token, nombre }),
+    }),
+
+  adminAccesos: () => apiJson<PanelAccesos>('/api/admin/accesos'),
+
+  crearInvitacion: (horas: number) =>
+    apiJson<InvitacionActiva>('/api/admin/invitacion', { method: 'POST', body: JSON.stringify({ horas }) }),
+
+  cerrarInvitacion: () => apiJson<{ ok: boolean }>('/api/admin/invitacion', { method: 'DELETE' }),
+
+  decidirAcceso: (id: string, accion: 'aprobar' | 'rechazar' | 'revocar') =>
+    apiJson<PanelAccesos>(`/api/admin/accesos/${id}/${accion}`, { method: 'POST' }),
+
+  aprobarTodosAccesos: () => apiJson<PanelAccesos>('/api/admin/accesos/aprobar-todos', { method: 'POST' }),
+
+  entrarAdmin: (contrasena: string) =>
+    apiJson<{ admin: boolean }>('/api/admin/entrar', { method: 'POST', body: JSON.stringify({ contrasena }) }),
+
+  salirAdmin: () => apiJson<{ admin: boolean }>('/api/admin/salir', { method: 'POST' }),
 
   deleteProceso: (id: string) =>
     apiJson<{ nextProcesoId: string }>(`/api/procesos/${id}`, {

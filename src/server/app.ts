@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import type { DatabaseSync } from 'node:sqlite';
-import { authMiddleware, type AuthConfig } from './auth.js';
+import { registrarRutasAdmin, soloAdministradora, type AdminConfig } from './auth.js';
+import { compuertaApi, registrarRutasAcceso, resolverSesion } from './accesos.js';
 import {
   createAreaInline,
   createCatalogoItemInline,
@@ -46,14 +47,19 @@ import type {
 export interface AppOptions {
   /** Anthropic client for AI features; `null` disables them. Defaults to one built from the environment. */
   aiClient?: AiClient | null;
-  /** Protege toda la app con HTTP Basic. `null`/omitido deja la app abierta (desarrollo y pruebas). */
-  auth?: AuthConfig | null;
+  /**
+   * Quién puede hacer acciones de administradora (borrar procesos). Omitido = cualquiera (desarrollo y pruebas).
+   * El resto de la app es abierta: no se pide contraseña para consultar, crear ni editar.
+   */
+  admin?: AdminConfig;
+  /** Reloj inyectable (pruebas de vencimientos). */
+  ahora?: () => number;
 }
 
 export function createApp(db: DatabaseSync, options: AppOptions = {}) {
   const app = new Hono();
-  // Debe registrarse primero para cubrir también los archivos estáticos que index.ts monta después.
-  if (options.auth) app.use('*', authMiddleware(options.auth));
+  const admin: AdminConfig = options.admin ?? { tipo: 'todos' };
+  const ahora = options.ahora ?? Date.now;
   let aiClient: AiClient | null | undefined = options.aiClient;
   const getAiClient = () => {
     if (aiClient === undefined) aiClient = createAiClient();
@@ -62,7 +68,12 @@ export function createApp(db: DatabaseSync, options: AppOptions = {}) {
 
   app.use('/api/*', cors());
 
+  // Desde aquí, toda la API exige ser administradora o empleado aprobado (salvo las rutas públicas).
+  app.use('/api/*', compuertaApi(db, admin, ahora));
+
   app.get('/api/health', (c) => c.json({ ok: true }));
+  registrarRutasAdmin(app, admin, ahora);
+  registrarRutasAcceso(app, db, admin, ahora);
 
   // --- IA ---
   app.get('/api/ia/estado', (c) => {
@@ -146,7 +157,11 @@ export function createApp(db: DatabaseSync, options: AppOptions = {}) {
         tipo?: TipoProceso;
         estado?: 'borrador' | 'en_captura' | 'validado';
         withInitialStep?: boolean;
+        creado_por?: string;
       };
+      // Quien entró con aprobación queda como autor con el nombre que dio: no puede poner otro.
+      const sesion = resolverSesion(db, admin, c, ahora());
+      if (sesion.rol === 'usuario') body.creado_por = sesion.nombre;
       const proceso = createProceso(db, body);
       return c.json(proceso, 201);
     } catch (err) {
@@ -177,7 +192,8 @@ export function createApp(db: DatabaseSync, options: AppOptions = {}) {
     }
   });
 
-  app.delete('/api/procesos/:id', (c) => {
+  // Solo la administradora puede borrar procesos.
+  app.delete('/api/procesos/:id', soloAdministradora(admin, ahora), (c) => {
     const result = deleteProceso(db, c.req.param('id'));
     return c.json(result);
   });
