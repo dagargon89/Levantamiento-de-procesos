@@ -105,7 +105,8 @@ const TopBarInner: React.FC<TopBarProps> = ({
         normalizeText(p.nombre).includes(q) ||
         normalizeText(p.codigo).includes(q) ||
         normalizeText(p.area_nombre).includes(q) ||
-        normalizeText(p.entidad_nombre).includes(q)
+        normalizeText(p.entidad_nombre).includes(q) ||
+        normalizeText(p.creado_por).includes(q)
     );
   }, [procesos, search]);
 
@@ -160,7 +161,7 @@ const TopBarInner: React.FC<TopBarProps> = ({
                       type="text"
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Buscar por nombre, código, entidad o área..."
+                      placeholder="Buscar por nombre, código, entidad, área o autor..."
                       className="w-full bg-transparent text-xs text-slate-900 dark:text-slate-100 outline-none placeholder:text-slate-400"
                     />
                   </div>
@@ -213,6 +214,13 @@ const TopBarInner: React.FC<TopBarProps> = ({
                               )}
                               {p.entidad_nombre && <span>· {p.entidad_nombre}</span>}
                               <span>· {p.num_pasos} pasos</span>
+                              {p.creado_por ? (
+                                <span title="Quién creó el proceso">· Creado por {p.creado_por}</span>
+                              ) : (
+                                <span className="italic text-slate-400" title="Este proceso no tiene autor registrado; se puede escribir en Contexto">
+                                  · Sin autor
+                                </span>
+                              )}
                               {(p.num_enlaces_salientes > 0 || p.num_enlaces_entrantes > 0) && (
                                 <span className="text-indigo-600 dark:text-indigo-400 font-semibold">
                                   · {p.num_enlaces_entrantes}↙ {p.num_enlaces_salientes}↗

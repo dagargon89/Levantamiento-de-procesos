@@ -67,3 +67,23 @@ describe('Nombre de quien creó el proceso', () => {
     expect(fila.nombre).toBeTruthy();
   });
 });
+
+describe('Lista de procesos con su autor', () => {
+  it('cada proceso de la lista trae quién lo creó (vacío si no se registró)', async () => {
+    const { crear, app } = setup();
+    const ana = await crear({ nombre: 'De Ana', creado_por: 'Ana Pérez' });
+    const sin = await crear({ nombre: 'Sin autor' });
+    const lista = (await (await app.request('/api/procesos')).json()) as Array<{ id: string; creado_por: string }>;
+    expect(lista.find((p) => p.id === ana.ficha.id)?.creado_por).toBe('Ana Pérez');
+    expect(lista.find((p) => p.id === sin.ficha.id)?.creado_por).toBe('');
+    expect(lista.find((p) => p.id === 'proc-ejemplo-fcfn-adm-01')?.creado_por).toBe('');
+  });
+
+  it('un cambio de autor al guardar se refleja en la lista', async () => {
+    const { crear, guardar, app } = setup();
+    const p = await crear({ creado_por: 'Ana' });
+    await guardar({ ...p, ficha: { ...p.ficha, creado_por: 'Beto Ruiz' } });
+    const lista = (await (await app.request('/api/procesos')).json()) as Array<{ id: string; creado_por: string }>;
+    expect(lista.find((x) => x.id === p.ficha.id)?.creado_por).toBe('Beto Ruiz');
+  });
+});

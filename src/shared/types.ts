@@ -156,6 +156,8 @@ export interface ProcesoResumen {
   area_nombre: string;
   tipo: TipoProceso;
   dueno_rol: string;
+  /** Nombre de quien creó el proceso (vacío en los anteriores a que se registrara). */
+  creado_por: string;
   num_pasos: number;
   num_excepciones: number;
   num_enlaces_salientes: number;
