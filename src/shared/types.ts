@@ -1,4 +1,4 @@
-export type TipoProceso = 'Estratégico' | 'Sustantivo' | 'De apoyo';
+export type TipoProceso = 'Estratégico' | 'Operativo' | 'De apoyo';
 export type TipoPaso = 'tarea' | 'decision';
 export type EstadoProceso = 'borrador' | 'en_captura' | 'validado';
 export type TipoEnlace = 'continua' | 'subproceso' | 'alimenta';
@@ -276,7 +276,26 @@ export const BLOCK_DEFINITIONS: BlockDefinition[] = [
   },
 ];
 
-export const TIPOS_PROCESO: TipoProceso[] = ['Estratégico', 'Sustantivo', 'De apoyo'];
+export const TIPOS_PROCESO: TipoProceso[] = ['Estratégico', 'Operativo', 'De apoyo'];
+
+/** Texto de ayuda del formulario: qué significa cada tipo de proceso y cómo reconocerlo. */
+export const AYUDA_TIPO_PROCESO: Record<TipoProceso, { resumen: string; ejemplos: string; pregunta: string }> = {
+  Estratégico: {
+    resumen: 'Define el rumbo de la organización: planea, fija políticas, mide resultados y supervisa. Lo lleva la dirección.',
+    ejemplos: 'Planeación anual, definición de objetivos, evaluación de resultados, gestión del consejo.',
+    pregunta: '¿Define hacia dónde va la organización y cómo se mide?',
+  },
+  Operativo: {
+    resumen: 'Es lo que hace la organización para cumplir su misión: produce directamente lo que reciben las personas beneficiarias.',
+    ejemplos: 'Ejecución de proyectos, atención a beneficiarios, talleres o capacitaciones, entrega de apoyos.',
+    pregunta: 'Si deja de hacerse, ¿la organización deja de cumplir su misión o de servir a la gente?',
+  },
+  'De apoyo': {
+    resumen: 'Da los recursos y las condiciones para que los demás procesos funcionen. No entrega valor directo a quien se atiende.',
+    ejemplos: 'Compras, administración y finanzas, contabilidad, recursos humanos, sistemas, mantenimiento.',
+    pregunta: '¿Lo necesitan los demás procesos para poder operar?',
+  },
+};
 
 export const TOTAL_MEETING_MINUTES = 55;
 

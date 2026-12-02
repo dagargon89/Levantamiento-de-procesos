@@ -31,6 +31,8 @@ export function setDbForTesting(db: DatabaseSync) {
 }
 
 export function initSchema(db: DatabaseSync): void {
+  migrarTipoSustantivoAOperativo(db);
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS entidades (
       id TEXT PRIMARY KEY,
@@ -74,7 +76,7 @@ export function initSchema(db: DatabaseSync): void {
       nombre TEXT NOT NULL DEFAULT '',
       entidad_id TEXT REFERENCES entidades(id) ON DELETE SET NULL,
       area_id TEXT REFERENCES areas(id) ON DELETE SET NULL,
-      tipo TEXT NOT NULL DEFAULT 'Sustantivo' CHECK(tipo IN ('Estratégico', 'Sustantivo', 'De apoyo')),
+      tipo TEXT NOT NULL DEFAULT 'Operativo' CHECK(tipo IN ('Estratégico', 'Operativo', 'De apoyo')),
       dueno_rol TEXT NOT NULL DEFAULT '',
       suplente_rol TEXT NOT NULL DEFAULT '',
       frecuencia TEXT NOT NULL DEFAULT '',
@@ -206,5 +208,46 @@ function agregarColumnaSiFalta(db: DatabaseSync, tabla: string, columna: string,
   const columnas = db.prepare(`PRAGMA table_info(${tabla})`).all() as Array<{ name: string }>;
   if (!columnas.some((c) => c.name === columna)) {
     db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${columna} ${definicion}`);
+  }
+}
+
+/**
+ * El tipo «Sustantivo» pasó a llamarse «Operativo». SQLite no permite cambiar un CHECK con ALTER TABLE,
+ * así que las bases anteriores se reconstruyen con el procedimiento oficial: tabla nueva, copiar, borrar
+ * la vieja y renombrar. Con las llaves foráneas apagadas para que borrar la tabla vieja no arrastre
+ * (ON DELETE CASCADE) los pasos, excepciones y enlaces de cada proceso. Todo en una transacción.
+ */
+function migrarTipoSustantivoAOperativo(db: DatabaseSync): void {
+  const fila = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'procesos'").get() as
+    | { sql: string }
+    | undefined;
+  if (!fila || !fila.sql.includes("'Sustantivo'")) return;
+
+  const columnas = (db.prepare('PRAGMA table_info(procesos)').all() as Array<{ name: string }>).map((c) => c.name);
+  const seleccion = columnas
+    .map((c) => (c === 'tipo' ? "CASE tipo WHEN 'Sustantivo' THEN 'Operativo' ELSE tipo END" : c))
+    .join(', ');
+  const sqlNueva = fila.sql
+    .replace(/^CREATE TABLE\s+"?procesos"?/i, 'CREATE TABLE procesos_nueva')
+    .replaceAll("'Sustantivo'", "'Operativo'");
+
+  db.exec('PRAGMA foreign_keys = OFF'); // no surte efecto dentro de una transacción: va antes de BEGIN
+  try {
+    db.exec('BEGIN');
+    try {
+      db.exec('DROP TABLE IF EXISTS procesos_nueva');
+      db.exec(sqlNueva);
+      db.exec(`INSERT INTO procesos_nueva (${columnas.join(', ')}) SELECT ${seleccion} FROM procesos`);
+      db.exec('DROP TABLE procesos');
+      db.exec('ALTER TABLE procesos_nueva RENAME TO procesos');
+      const huerfanos = db.prepare('PRAGMA foreign_key_check').all();
+      if (huerfanos.length > 0) throw new Error('La migración del tipo de proceso dejó referencias rotas; se canceló.');
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
   }
 }

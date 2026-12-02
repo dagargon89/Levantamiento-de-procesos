@@ -516,7 +516,7 @@ function createProcesoImpl(
   const areaId = opts?.area_id ?? null;
   const codeInfo = allocateCode(db, entidadId, areaId);
   const estado: EstadoProceso = opts?.estado ?? 'en_captura';
-  const tipo: TipoProceso = opts?.tipo ?? 'Sustantivo';
+  const tipo: TipoProceso = opts?.tipo ?? 'Operativo';
   const nombre = cleanDisplayName(opts?.nombre ?? '');
   const creadoPor = limpiarNombrePersona(opts?.creado_por);
 
