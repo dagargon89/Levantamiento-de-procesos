@@ -262,16 +262,74 @@ describe('Aprobar, rechazar y revocar', () => {
     expect((await w.decidir('revocar', 'acc-no-existe')).status).toBe(404);
   });
 
-  it('el acceso aprobado dura 7 días y luego hay que pedirlo otra vez', async () => {
+  it('el acceso aprobado dura 30 días sin usarse y luego hay que pedirlo otra vez', async () => {
     const w = mundo();
     await w.entrarAdmin();
     const { token } = await w.invitar(24);
     const { cookie } = await w.conAcceso(token, 'Ana');
 
-    w.avanzar(6 * DIA);
+    w.avanzar(29 * DIA);
     expect((await w.pedir('/api/procesos', cookie)).status).toBe(200);
-    w.avanzar(1 * DIA + HORA);
+    // Esa visita lo renovó: 29 días después de la última sigue vigente...
+    w.avanzar(29 * DIA);
+    expect((await w.pedir('/api/procesos', cookie)).status).toBe(200);
+    // ...pero un mes entero sin entrar lo vence.
+    w.avanzar(30 * DIA + HORA);
     expect((await w.pedir('/api/procesos', cookie)).status).toBe(401);
+    expect((await w.sesion(cookie)).rol).toBe('sin_acceso');
+  });
+
+  it('usarlo renueva la cookie del navegador (30 días) y la fecha de vencimiento', async () => {
+    const w = mundo();
+    await w.entrarAdmin();
+    const { token } = await w.invitar(24);
+    const { cookie, id } = await w.conAcceso(token, 'Ana');
+    const vence = () => (w.db.prepare('SELECT expira_en FROM accesos WHERE id = ?').get(id) as { expira_en: string }).expira_en;
+
+    // El mismo día no hay renovación (no se escribe en la base en cada petición).
+    const primera = vence();
+    w.avanzar(2 * HORA);
+    const mismoDia = await w.pedir('/api/procesos', cookie);
+    expect(mismoDia.headers.get('set-cookie')).toBeNull();
+    expect(vence()).toBe(primera);
+
+    // Al día siguiente sí: la cookie se vuelve a emitir con 30 días y la base también.
+    w.avanzar(1 * DIA);
+    const alDiaSiguiente = await w.pedir('/api/sesion', cookie);
+    const setCookie = alDiaSiguiente.headers.get('set-cookie') ?? '';
+    expect(setCookie).toContain(`${COOKIE_ACCESO}=`);
+    expect(setCookie).toMatch(/Max-Age=2592000/);
+    expect(setCookie).toMatch(/HttpOnly/i);
+    expect(setCookie).toMatch(/SameSite=Strict/i);
+    expect(Date.parse(vence())).toBeGreaterThan(Date.parse(primera));
+    expect(Date.parse(vence()) - (Date.parse('2026-12-01T12:00:00Z') + 2 * HORA + DIA)).toBe(30 * DIA);
+    expect(setCookie.split(';')[0]).toBe(cookie); // el mismo valor: no cambia el secreto
+  });
+
+  it('el acceso va atado al navegador, no a la IP: cambiar de red no lo afecta', async () => {
+    const w = mundo();
+    await w.entrarAdmin();
+    const { token } = await w.invitar(24);
+    const { cookie } = await w.conAcceso(token, 'Ana', '198.51.100.1');
+    for (const ip of ['203.0.113.50', '192.0.2.7']) {
+      expect((await w.pedir('/api/procesos', cookie, { headers: { 'x-real-ip': ip } })).status).toBe(200);
+    }
+    // Otro navegador (sin la cookie) no entra aunque venga de la misma IP.
+    expect((await w.pedir('/api/procesos', undefined, { headers: { 'x-real-ip': '198.51.100.1' } })).status).toBe(401);
+  });
+
+  it('quitar el acceso funciona aunque falten semanas para que venza', async () => {
+    const w = mundo();
+    await w.entrarAdmin();
+    const { token } = await w.invitar(24);
+    const { cookie, id } = await w.conAcceso(token, 'Ana');
+    w.avanzar(10 * DIA);
+    expect((await w.pedir('/api/procesos', cookie)).status).toBe(200);
+    await w.entrarAdmin(); // la sesión del administrador dura 12 h: vuelve a entrar
+    expect((await w.decidir('revocar', id)).status).toBe(200);
+    expect((await w.pedir('/api/procesos', cookie)).status).toBe(401);
+    // Y no se puede "reactivar" usando la cookie vieja.
+    expect((await w.pedir('/api/sesion', cookie)).headers.get('set-cookie')).toBeNull();
     expect((await w.sesion(cookie)).rol).toBe('sin_acceso');
   });
 

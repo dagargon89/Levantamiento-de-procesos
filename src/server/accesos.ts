@@ -15,7 +15,12 @@ import type { AccesoResumen, InvitacionActiva, PanelAccesos, SesionInfo } from '
  */
 
 export const COOKIE_ACCESO = 'acceso';
-const DURACION_ACCESO_MS = 7 * 24 * 60 * 60 * 1000;
+// Un acceso aprobado vale 30 días desde su ÚLTIMO uso: cada vez que la persona entra se renueva
+// (como máximo una vez al día, para no escribir en la base en cada petición). Quien no entra en un mes
+// vuelve a pedir acceso. Va atado al navegador (cookie), no a la IP: en el celular la IP cambia sin
+// avisar (wifi ↔ datos) y en la oficina muchas personas comparten una.
+const DURACION_ACCESO_MS = 30 * 24 * 60 * 60 * 1000;
+const RENOVAR_DESPUES_MS = 24 * 60 * 60 * 1000;
 const PENDIENTE_VIGENTE_MS = 2 * 60 * 60 * 1000;
 const HISTORIAL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_PENDIENTES = 100;
@@ -135,6 +140,24 @@ function filaDeCookie(db: DatabaseSync, c: Context): FilaAcceso | null {
   return fila;
 }
 
+function opcionesCookie(c: Context) {
+  return {
+    httpOnly: true,
+    sameSite: 'Strict' as const,
+    path: '/',
+    maxAge: DURACION_ACCESO_MS / 1000,
+    secure: c.req.header('x-forwarded-proto') === 'https',
+  };
+}
+
+/** Uso del acceso: lo extiende otros 30 días en la base y en la cookie (si ya pasó al menos un día desde la última vez). */
+function renovarAcceso(db: DatabaseSync, c: Context, fila: FilaAcceso, ahora: number) {
+  if (!fila.expira_en || Date.parse(fila.expira_en) - ahora > DURACION_ACCESO_MS - RENOVAR_DESPUES_MS) return;
+  db.prepare("UPDATE accesos SET expira_en = ? WHERE id = ? AND estado = 'aprobado'").run(iso(ahora + DURACION_ACCESO_MS), fila.id);
+  const valor = getCookie(c, COOKIE_ACCESO);
+  if (valor) setCookie(c, COOKIE_ACCESO, valor, opcionesCookie(c));
+}
+
 /** Quién hace la petición: administrador, empleado aprobado, alguien en espera o nadie. */
 export function resolverSesion(db: DatabaseSync, config: AdminConfig, c: Context, ahora: number): Sesion {
   if (esAdministrador(config, c, ahora)) return { rol: 'admin' };
@@ -142,9 +165,9 @@ export function resolverSesion(db: DatabaseSync, config: AdminConfig, c: Context
   const fila = filaDeCookie(db, c);
   if (!fila) return { rol: 'sin_acceso' };
   if (fila.estado === 'aprobado') {
-    return fila.expira_en && Date.parse(fila.expira_en) > ahora
-      ? { rol: 'usuario', accesoId: fila.id, nombre: fila.nombre }
-      : { rol: 'sin_acceso' };
+    if (!fila.expira_en || Date.parse(fila.expira_en) <= ahora) return { rol: 'sin_acceso' };
+    renovarAcceso(db, c, fila, ahora);
+    return { rol: 'usuario', accesoId: fila.id, nombre: fila.nombre };
   }
   if (fila.estado === 'pendiente') return { rol: 'pendiente', accesoId: fila.id, nombre: fila.nombre };
   if (fila.estado === 'rechazado') return { rol: 'rechazado', nombre: fila.nombre };
@@ -223,13 +246,7 @@ export function registrarRutasAcceso(app: Hono, db: DatabaseSync, config: AdminC
       `INSERT INTO accesos (id, nombre, estado, secreto_hash, dispositivo, creado_en)
        VALUES (?, ?, 'pendiente', ?, ?, ?)`
     ).run(id, nombre, hash(secreto), resumirDispositivo(c.req.header('user-agent')), iso(t));
-    setCookie(c, COOKIE_ACCESO, `${id}.${secreto}`, {
-      httpOnly: true,
-      sameSite: 'Strict',
-      path: '/',
-      maxAge: DURACION_ACCESO_MS / 1000,
-      secure: c.req.header('x-forwarded-proto') === 'https',
-    });
+    setCookie(c, COOKIE_ACCESO, `${id}.${secreto}`, opcionesCookie(c));
     return c.json({ estado: 'pendiente' });
   });
 

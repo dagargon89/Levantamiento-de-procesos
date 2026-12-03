@@ -86,7 +86,7 @@ Producción corre en un VPS de Hostinger, en `https://procesos.participajuarez.o
 - La app escucha en `127.0.0.1:3010` y el nginx del VPS la publica con HTTPS (`deploy/nginx-procesos.conf`).
 - La base SQLite vive en el volumen `procesos-data` (`DB_PATH=/data/procesos.db`), así que sobrevive a las actualizaciones.
 - Variables, definidas en el servidor y nunca en el repo: `APP_PASSWORD` (la contraseña del administrador; sin ella nadie puede entrar) y `ANTHROPIC_API_KEY` (opcional, para la IA).
-- **Acceso por invitación con aprobación.** El administrador entra con `APP_PASSWORD`, abre una invitación desde el botón *Acceso* (QR con un código que vence en 2, 8 o 24 h) y aprueba o rechaza a quien la escanee. Sin sesión aprobada no se entrega ningún dato de la API (incluida la IA); solo `/api/health`, `/api/sesion` y las entradas son públicas. Un acceso aprobado dura 7 días en ese dispositivo y el administrador puede quitarlo cuando quiera. Solo ella puede borrar procesos.
+- **Acceso por invitación con aprobación.** El administrador entra con `APP_PASSWORD`, abre una invitación desde el botón *Acceso* (QR con un código que vence en 2, 8 o 24 h) y aprueba o rechaza a quien la escanee. Sin sesión aprobada no se entrega ningún dato de la API (incluida la IA); solo `/api/health`, `/api/sesion` y las entradas son públicas. Un acceso aprobado dura 30 días desde el último uso y se renueva cada vez que la persona entra; va atado al navegador (cookie), no a la IP, y el administrador puede quitarlo cuando quiera. Solo el administrador puede borrar procesos.
 
 **Respaldo de la base:** `docker run --rm -v levantamiento-procesos_procesos-data:/data -v "$PWD":/out alpine tar czf /out/procesos-data.tgz -C /data .`
 
