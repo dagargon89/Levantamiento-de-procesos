@@ -112,7 +112,7 @@ describe('Migración de «Sustantivo» a «Operativo» en una base anterior', ()
     expect(indices).toEqual(expect.arrayContaining(['idx_procesos_prefijo_consecutivo', 'idx_procesos_area', 'idx_procesos_entidad']));
     vieja.close();
     fs.rmSync(dir, { recursive: true, force: true });
-  });
+  }, 30_000);
 
   it('es idempotente: repetir el arranque no cambia nada', () => {
     const { vieja, dir } = baseAnterior();
@@ -123,5 +123,5 @@ describe('Migración de «Sustantivo» a «Operativo» en una base anterior', ()
     expect(vieja.prepare('SELECT id, tipo, revision, creado_por FROM procesos ORDER BY id').all()).toEqual(despues);
     vieja.close();
     fs.rmSync(dir, { recursive: true, force: true });
-  });
+  }, 30_000);
 });

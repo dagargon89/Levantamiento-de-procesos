@@ -306,6 +306,19 @@ describe('Aprobar, rechazar y revocar', () => {
     expect(setCookie.split(';')[0]).toBe(cookie); // el mismo valor: no cambia el secreto
   });
 
+  it('al abrir la app se reemite la cookie aunque el vencimiento ya esté extendido', async () => {
+    const w = mundo();
+    await w.entrarAdmin();
+    const { token } = await w.invitar(24);
+    const { cookie, id } = await w.conAcceso(token, 'Ana');
+    // Un acceso aprobado antes del cambio, cuyo vencimiento se extendió en la base pero cuya cookie sigue siendo la vieja.
+    w.db.prepare('UPDATE accesos SET expira_en = ? WHERE id = ?').run(new Date(Date.parse('2026-12-01T12:00:00Z') + 30 * DIA).toISOString(), id);
+    const abrir = await w.pedir('/api/sesion', cookie);
+    expect(abrir.headers.get('set-cookie')).toMatch(/Max-Age=2592000/);
+    // Las demás llamadas del día no la reemiten.
+    expect((await w.pedir('/api/procesos', cookie)).headers.get('set-cookie')).toBeNull();
+  });
+
   it('el acceso va atado al navegador, no a la IP: cambiar de red no lo afecta', async () => {
     const w = mundo();
     await w.entrarAdmin();

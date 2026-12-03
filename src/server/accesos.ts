@@ -150,12 +150,18 @@ function opcionesCookie(c: Context) {
   };
 }
 
-/** Uso del acceso: lo extiende otros 30 días en la base y en la cookie (si ya pasó al menos un día desde la última vez). */
+/**
+ * Uso del acceso: lo extiende otros 30 días en la base (si ya pasó al menos un día desde la última vez) y
+ * vuelve a emitir la cookie del navegador. La cookie también se reemite siempre que se abre la app
+ * (`/api/sesion`): así un acceso que ya figura vigente 30 días no se queda con una cookie vieja más corta.
+ */
 function renovarAcceso(db: DatabaseSync, c: Context, fila: FilaAcceso, ahora: number) {
-  if (!fila.expira_en || Date.parse(fila.expira_en) - ahora > DURACION_ACCESO_MS - RENOVAR_DESPUES_MS) return;
-  db.prepare("UPDATE accesos SET expira_en = ? WHERE id = ? AND estado = 'aprobado'").run(iso(ahora + DURACION_ACCESO_MS), fila.id);
+  const toca = !fila.expira_en || Date.parse(fila.expira_en) - ahora <= DURACION_ACCESO_MS - RENOVAR_DESPUES_MS;
+  if (toca) {
+    db.prepare("UPDATE accesos SET expira_en = ? WHERE id = ? AND estado = 'aprobado'").run(iso(ahora + DURACION_ACCESO_MS), fila.id);
+  }
   const valor = getCookie(c, COOKIE_ACCESO);
-  if (valor) setCookie(c, COOKIE_ACCESO, valor, opcionesCookie(c));
+  if (valor && (toca || c.req.path === '/api/sesion')) setCookie(c, COOKIE_ACCESO, valor, opcionesCookie(c));
 }
 
 /** Quién hace la petición: administrador, empleado aprobado, alguien en espera o nadie. */
